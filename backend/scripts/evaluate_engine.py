@@ -21,7 +21,7 @@ from app.recommender.evaluator import RecommendationEvaluator
 
 
 def main() -> None:
-    dataset_path = "./data/songs.csv"
+    dataset_path = os.path.join(os.path.dirname(__file__), "..", "data", "songs.csv")
     if not os.path.exists(dataset_path):
         print(f"Error: Dataset not found at {dataset_path}. Run generate_sample_data.py first.")
         sys.exit(1)
