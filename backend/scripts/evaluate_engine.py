@@ -13,6 +13,9 @@ import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+# Score the local catalogue only: live Spotify/iTunes tracks are not in it.
+os.environ["APP_ENV"] = "test"
+
 from app.recommender.engine import RecommendationEngine
 from app.recommender.evaluator import RecommendationEvaluator
 

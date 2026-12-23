@@ -14,7 +14,7 @@ dependencies = [
     "pydantic-settings>=2.4.0",
 
     # Database
-    "sqlalchemy>=2.0.36",
+    "sqlalchemy[asyncio]>=2.0.36",
     "aiosqlite>=0.20.0",
 
     # Environment management
