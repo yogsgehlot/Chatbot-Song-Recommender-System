@@ -5,29 +5,29 @@ Tests health check, catalog search, single song, similar songs, feedback, and mo
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI
-from httpx import AsyncClient, ASGITransport
+from fastapi import Request
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.ai.llm_client import BaseLLMProvider
+from app.api import rate_limit
 from app.config import Settings, get_settings
 from app.db.session import get_db
 from app.dependencies import get_chat_service, get_engine
-from app.main import app
-from app.models.database import Base, Song
+from app.main import app, global_exception_handler
+from app.models.database import Base, Feedback, Song
 from app.models.schemas import MusicPreference
 from app.recommender.engine import RecommendationEngine
 from app.services.chat_service import ChatService
 from app.services.recommendation_service import RecommendationService
-
-
 
 # =============================================================================
 # Mocks & Test Config
@@ -59,10 +59,11 @@ class MockLLMProvider(BaseLLMProvider):
                 genre=None,
                 is_refinement=False,
             )
-        elif schema_name == "SongExplanation":
-            from app.models.schemas import SongExplanation
-            return SongExplanation(
-                reasons=["Matches your study mood", "Chill background tempo", "Low energy focus track"]
+        elif schema_name == "SongExplanationBatch":
+            from app.models.schemas import RankedSongExplanation, SongExplanationBatch
+            reasons = ["Matches your study mood", "Chill background tempo", "Low energy focus track"]
+            return SongExplanationBatch(
+                explanations=[RankedSongExplanation(rank=r, reasons=reasons) for r in range(1, 6)]
             )
         raise ValueError(f"Unknown mock schema: {schema_name}")
 
@@ -91,9 +92,12 @@ async def test_db_fixture() -> AsyncGenerator[AsyncSession, None]:
     async with session_factory() as session:
         # Ingest basic songs to test DB
         songs = [
-            Song(id="s1", title="Calm Song", artist="Chill Artist", genre="lo-fi", language="english", year=2022, energy=0.2, valence=0.5, tempo=80.0, popularity=80),
-            Song(id="s2", title="Happy Song", artist="Pop Artist", genre="pop", language="english", year=2020, energy=0.8, valence=0.9, tempo=120.0, popularity=90),
-            Song(id="s3", title="Hindi Love", artist="Bollywood Singer", genre="bollywood", language="hindi", year=2018, energy=0.3, valence=0.6, tempo=75.0, popularity=85),
+            Song(id="s1", title="Calm Song", artist="Chill Artist", genre="lo-fi", language="english",
+                 year=2022, energy=0.2, valence=0.5, tempo=80.0, popularity=80),
+            Song(id="s2", title="Happy Song", artist="Pop Artist", genre="pop", language="english",
+                 year=2020, energy=0.8, valence=0.9, tempo=120.0, popularity=90),
+            Song(id="s3", title="Hindi Love", artist="Bollywood Singer", genre="bollywood", language="hindi",
+                 year=2018, energy=0.3, valence=0.6, tempo=75.0, popularity=85),
         ]
         session.add_all(songs)
         await session.commit()
@@ -257,7 +261,7 @@ async def test_feedback_refinement_workflow(client: AsyncClient) -> None:
     response = await client.post("/api/v1/chat", json=chat_req)
     assert response.status_code == 200
     data = response.json()
-    
+
     # Grab the recommended song ID (e.g. the first one)
     song_id = data["recommendations"][0]["song"]["id"]
 
@@ -269,7 +273,7 @@ async def test_feedback_refinement_workflow(client: AsyncClient) -> None:
     }
     response = await client.post("/api/v1/feedback", json=feedback_req)
     assert response.status_code == 200
-    
+
     # 3. Second chat request in the same session — should prioritize similar items
     chat_req2 = {
         "message": "Recommend me more songs",
@@ -278,9 +282,108 @@ async def test_feedback_refinement_workflow(client: AsyncClient) -> None:
     response2 = await client.post("/api/v1/chat", json=chat_req2)
     assert response2.status_code == 200
     data2 = response2.json()
-    
+
     # The subsequent recommendations should contain songs similar to the liked song.
     recs2 = data2["recommendations"]
     assert len(recs2) > 0
     # At least one recommendation should show it is similar to the user liked history
     assert any("Similar to songs you liked" in r["reasons"] for r in recs2)
+
+
+async def test_filters_from_the_page_are_applied(client: AsyncClient) -> None:
+    """Regression: the Region filter had no effect. The mocked LLM always answers "english"."""
+    request = {"message": "Recommend me some songs", "filters": {"region": "india", "language": "hindi"}}
+    response = await client.post("/api/v1/chat", json=request)
+    languages = [r["song"]["language"] for r in response.json()["recommendations"]]
+    assert languages == ["hindi"]
+
+
+@pytest.mark.parametrize(
+    "request_body",
+    [
+        {"message": "   "},
+        {"message": "hi", "session_id": "x" * 200_000},
+        {"message": "hi", "session_id": "not/valid"},
+        {"message": "hi", "filters": {"region": "mars"}},
+        {"message": "hi", "filters": {"energy": 1.5, "valence": 0.5}},
+    ],
+)
+async def test_invalid_chat_requests_are_rejected(client: AsyncClient, request_body: dict) -> None:
+    assert (await client.post("/api/v1/chat", json=request_body)).status_code == 422
+
+
+async def test_feedback_can_be_changed(client: AsyncClient, test_db: AsyncSession) -> None:
+    await client.post("/api/v1/chat", json={"message": "Hello!", "session_id": "changes-mind"})
+    for choice in ("dislike", "like"):
+        body = {"session_id": "changes-mind", "song_id": "s1", "feedback_type": choice}
+        assert (await client.post("/api/v1/feedback", json=body)).status_code == 200
+    saved = await test_db.scalars(select(Feedback).where(Feedback.session_id == "changes-mind"))
+    assert [f.feedback_type for f in saved] == ["like"]
+
+
+async def test_feedback_for_an_unknown_song_is_rejected(client: AsyncClient) -> None:
+    await client.post("/api/v1/chat", json={"message": "Hello!", "session_id": "someone"})
+    body = {"session_id": "someone", "song_id": "does-not-exist", "feedback_type": "like"}
+    assert (await client.post("/api/v1/feedback", json=body)).status_code == 404
+
+
+async def test_search_with_special_characters(client: AsyncClient) -> None:
+    """Regression: a "(" in the search caused a server error."""
+    response = await client.get("/api/v1/songs", params={"query": "("})
+    assert response.status_code == 200
+
+
+async def test_missing_values_are_null(client: AsyncClient) -> None:
+    """Regression: songs without an album or cover returned the text "nan"."""
+    songs = (await client.get("/api/v1/songs")).json()["songs"]
+    assert {(s["album"], s["cover_url"]) for s in songs} == {(None, None)}
+
+
+async def test_chat_rate_limit(client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "chat_rate_limit_per_minute", 2)
+    monkeypatch.setattr(rate_limit, "_recent_requests", {})
+    codes = [
+        (await client.post("/api/v1/chat", json={"message": "Hello!"})).status_code
+        for _ in range(3)
+    ]
+    assert codes == [200, 200, 429]
+
+
+async def test_health_reports_a_broken_database(client: AsyncClient) -> None:
+    """Regression: health always said "connected" without asking the database."""
+
+    class BrokenDatabase:
+        async def execute(self, *args: Any) -> None:
+            raise OperationalError("SELECT 1", {}, Exception("disk I/O error"))
+
+    app.dependency_overrides[get_db] = lambda: BrokenDatabase()
+    response = await client.get("/health")
+    assert response.status_code == 503
+    assert response.json()["database"] == "error"
+
+
+async def test_error_details_are_not_shown_to_users() -> None:
+    response = await global_exception_handler(
+        Request({"type": "http", "method": "GET", "path": "/", "headers": [], "server": ("x", 80)}),
+        RuntimeError("secret path C:/private"),
+    )
+    assert b"secret" not in response.body
+
+
+async def test_browsers_check_for_a_new_version_of_the_page(client: AsyncClient) -> None:
+    """Regression: after an update, a browser could show the new page with the old styles."""
+    for path in ("/", "/static/js/app.js", "/static/css/styles.css"):
+        response = await client.get(path)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-cache"
+    unchanged = await client.get("/static/js/app.js", headers={
+        "If-None-Match": (await client.get("/static/js/app.js")).headers["etag"]
+    })
+    assert unchanged.status_code == 304
+
+
+async def test_errors_have_the_documented_format(client: AsyncClient) -> None:
+    response = await client.get("/api/v1/songs/unknown")
+    assert response.status_code == 404
+    schemas = (await client.get("/openapi.json")).json()["components"]["schemas"]
+    assert set(response.json()) == set(schemas["ErrorResponse"]["required"]) == {"detail"}

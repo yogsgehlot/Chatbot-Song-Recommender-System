@@ -8,14 +8,20 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import prompts as prompts_module
 from app.ai.workflow import ConversationState, build_conversation_graph
-from app.models.database import ConversationMessage, Feedback, Recommendation, Session
+from app.models.database import (
+    ConversationMessage,
+    Feedback,
+    Recommendation,
+    Session,
+    Song,
+)
 from app.models.schemas import (
     ChatRequest,
     ChatResponse,
@@ -23,6 +29,7 @@ from app.models.schemas import (
     RecommendationItem,
     SongResponse,
 )
+from app.services.feedback_service import save_feedback
 
 logger = logging.getLogger(__name__)
 
@@ -59,8 +66,10 @@ class ChatService:
         liked_ids, disliked_ids = await self._load_feedback(session_id, db)
         recommended_ids = await self._load_recommended_ids(session_id, db)
 
+        last_shown = await self._load_last_shown(session_id, db)
+
         # --- Step 3: Build initial state ---
-        accumulated_prefs = session.accumulated_preferences or {}
+        accumulated_prefs = {} if request.reset_preferences else session.accumulated_preferences or {}
         initial_state: ConversationState = {
             "session_id": session_id,
             "current_message": request.message,
@@ -68,7 +77,11 @@ class ChatService:
             "intent": "",
             "current_preferences": {},
             "accumulated_preferences": accumulated_prefs,
+            "filters": request.filters.model_dump(exclude_none=True),
             "recommended_song_ids": recommended_ids,
+            "previous_recommendations": [name for _, name in last_shown],
+            "previous_song_ids": [song_id for song_id, _ in last_shown],
+            "feedback": {},
             "liked_song_ids": liked_ids,
             "disliked_song_ids": disliked_ids,
             "raw_candidates": [],
@@ -76,6 +89,10 @@ class ChatService:
             "response_text": "",
             "error": None,
         }
+
+        # Commit now: SQLite allows one writer at a time, so holding this transaction
+        # open during the slow LLM calls would lock out every other user.
+        await db.commit()
 
         # --- Step 4: Run LangGraph workflow ---
         try:
@@ -98,9 +115,12 @@ class ChatService:
                 session_id, result["final_recommendations"], db
             )
 
+        for song_id, feedback_type in result["feedback"].items():
+            await save_feedback(db, session_id, song_id, feedback_type)
+
         # Update session accumulated preferences
         session.accumulated_preferences = result.get("accumulated_preferences", {})
-        session.last_active = datetime.now(timezone.utc)
+        session.last_active = datetime.now(UTC)
         await db.flush()
 
         # --- Step 6: Build response ---
@@ -118,6 +138,7 @@ class ChatService:
             intent=result.get("intent", "recommendation"),
             recommendations=recommendations,
             extracted_preferences=extracted_prefs,
+            feedback=result["feedback"],
         )
 
     # ------------------------------------------------------------------
@@ -169,6 +190,26 @@ class ChatService:
         )
         return [row[0] for row in result.all()]
 
+    async def _load_last_shown(self, session_id: str, db: AsyncSession) -> list[tuple[str, str]]:
+        """ID and "title by artist" of the songs shown last, in the order the user saw them."""
+        last_time = (
+            select(func.max(Recommendation.created_at))
+            .where(Recommendation.session_id == session_id)
+            .scalar_subquery()
+        )
+        # Songs that came from iTunes are not in the songs table, but still need their number
+        result = await db.execute(
+            select(Recommendation.song_id, Song.title, Song.artist, Recommendation.rank)
+            .select_from(Recommendation)
+            .outerjoin(Song, Song.id == Recommendation.song_id)
+            .where(Recommendation.session_id == session_id, Recommendation.created_at == last_time)
+            .order_by(Recommendation.rank)
+        )
+        return [
+            (song_id, f"{title} by {artist}" if title else f"song number {rank}")
+            for song_id, title, artist, rank in result.all()
+        ]
+
     async def _save_message(
         self,
         session_id: str,
@@ -208,24 +249,7 @@ class ChatService:
         items = []
         for rec in recommendations:
             try:
-                song = SongResponse(
-                    id=rec["id"],
-                    title=rec["title"],
-                    artist=rec["artist"],
-                    album=rec.get("album"),
-                    genre=rec.get("genre"),
-                    language=rec.get("language", "english"),
-                    year=rec.get("year"),
-                    energy=rec.get("energy"),
-                    valence=rec.get("valence"),
-                    tempo=rec.get("tempo"),
-                    danceability=rec.get("danceability"),
-                    acousticness=rec.get("acousticness"),
-                    mood_tags=rec.get("mood_tags", []),
-                    popularity=rec.get("popularity", 0),
-                    preview_url=rec.get("preview_url"),
-                    cover_url=rec.get("cover_url"),
-                )
+                song = SongResponse.model_validate(rec)
                 item = RecommendationItem(
                     song=song,
                     score=round(rec.get("score", 0.0), 3),

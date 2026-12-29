@@ -3,8 +3,8 @@ FastAPI application entry point.
 
 Startup sequence:
 1. Load settings from .env
-2. Initialize database tables
-3. Load recommendation engine (CSV → memory)
+2. Initialize database tables and load the song catalog into them
+3. Build the recommendation engine from the songs in the database
 4. Initialize LLM provider
 5. Mount API routes
 6. Serve
@@ -14,19 +14,25 @@ from __future__ import annotations
 
 import logging
 import sys
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
+from pathlib import Path
+from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.router import router as api_v1_router
 from app.config import get_settings
-from app.db.session import close_db, init_db
-from app.dependencies import initialize_dependencies
-from app.models.schemas import ErrorResponse, HealthResponse
+from app.db.seed import load_catalog, sync_catalog
+from app.db.session import close_db, get_db, get_session_factory, init_db
+from app.dependencies import get_engine, initialize_dependencies
+from app.models.schemas import HealthResponse
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -52,36 +58,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Manage application startup and shutdown."""
     logger.info("Starting Conversational AI Music Recommender...")
 
-    # Initialize database
-    await init_db()
-
-    # Seed database from catalog CSV if empty
-    from app.db.session import get_session_factory
-    from app.db.seed import seed_database_from_csv
-    session_factory = get_session_factory()
-    async with session_factory() as db_session:
-        try:
-            await seed_database_from_csv(db_session, settings.dataset_path)
-        except Exception as err:
-            logger.error("Database seeding failed: %s", err)
-
-    # Load engine + LLM (may raise if dataset/key missing)
     try:
-        initialize_dependencies()
-    except FileNotFoundError as e:
-        logger.critical(
-            "STARTUP FAILED: %s\n"
-            "Fix: Run 'python scripts/generate_sample_data.py' in the backend/ directory.",
-            e,
-        )
-        raise
+        await init_db()
+        async with get_session_factory()() as db:
+            await sync_catalog(db, settings.dataset_path)
+            songs = await load_catalog(db)
+        initialize_dependencies(songs)
     except Exception as e:
         logger.critical("STARTUP FAILED: %s", e)
         raise
 
     logger.info("Application started successfully. Listening on %s:%d", settings.app_host, settings.app_port)
     yield  # Application is running
-
 
     # Shutdown
     logger.info("Shutting down...")
@@ -127,11 +115,9 @@ app.add_middleware(
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    logger.error("Unhandled exception on %s %s: %s", request.method, request.url, exc)
-    return JSONResponse(
-        status_code=500,
-        content={"error": "Internal server error", "detail": str(exc)},
-    )
+    logger.error("Unhandled exception on %s %s", request.method, request.url, exc_info=exc)
+    # The details stay in the log: they can reveal internals such as file paths or SQL
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
 # ---------------------------------------------------------------------------
@@ -143,24 +129,22 @@ app.include_router(api_v1_router)
 
 
 @app.get("/health", response_model=HealthResponse, tags=["System"])
-async def health_check() -> HealthResponse:
-    """Health check endpoint — verifies all components are operational."""
-    from app.dependencies import get_engine
-
+async def health_check(response: Response, db: AsyncSession = Depends(get_db)) -> HealthResponse:
+    """Health check endpoint: 503 if the database does not answer."""
     try:
-        engine = get_engine()
-        catalog_size = engine.catalog_size
-        db_status = "connected"
-    except Exception:
-        catalog_size = 0
-        db_status = "error"
+        await db.execute(text("SELECT 1"))
+        is_connected = True
+    except SQLAlchemyError as e:
+        logger.error("Health check: database error: %s", e)
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        is_connected = False
 
     return HealthResponse(
-        status="ok" if db_status == "connected" else "degraded",
+        status="ok" if is_connected else "degraded",
         version="1.0.0",
-        catalog_size=catalog_size,
+        catalog_size=get_engine().catalog_size,
         llm_provider=settings.llm_provider,
-        database=db_status,
+        database="connected" if is_connected else "error",
     )
 
 
@@ -168,26 +152,28 @@ async def health_check() -> HealthResponse:
 # Static files — serve the frontend
 # ---------------------------------------------------------------------------
 
-try:
-    app.mount("/static", StaticFiles(directory="../frontend/static"), name="static")
-except RuntimeError:
-    logger.warning("Frontend static directory not found — skipping static file mounting.")
+FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 
-# Serve index.html at root if frontend exists
-try:
-    from pathlib import Path
-    from fastapi.responses import FileResponse
+# Browsers keep the files, but ask each time whether they are still current. Without this they
+# may combine a new page with old styles or scripts after an update.
+REVALIDATE = {"Cache-Control": "no-cache"}
 
-    FRONTEND_INDEX = Path("../frontend/index.html")
+
+class FrontendFiles(StaticFiles):
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(REVALIDATE)
+        return response
+
+
+if FRONTEND_DIR.exists():
+    app.mount("/static", FrontendFiles(directory=FRONTEND_DIR / "static"), name="static")
 
     @app.get("/", include_in_schema=False)
     async def serve_frontend() -> FileResponse:
-        if FRONTEND_INDEX.exists():
-            return FileResponse(str(FRONTEND_INDEX))
-        return JSONResponse({"message": "MusicMind API is running. See /docs for API documentation."})
-
-except Exception:
-    pass
+        return FileResponse(FRONTEND_DIR / "index.html", headers=REVALIDATE)
+else:
+    logger.warning("No frontend at %s, serving only the API", FRONTEND_DIR)
 
 
 # ---------------------------------------------------------------------------

@@ -2,267 +2,122 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="MusicMind — Your AI-powered music companion. Get personalized song recommendations based on your mood, genre, and taste." />
-  <meta name="keywords" content="music, AI, recommendations, songs, playlist, mood-based music" />
-  <meta name="author" content="MusicMind" />
-  <meta name="theme-color" content="#0a0a0f" />
-  <meta property="og:title" content="MusicMind — AI Music Assistant" />
-  <meta property="og:description" content="Discover music that matches your mood with AI-powered recommendations." />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <title>MusicMind</title>
+  <meta name="description" content="Say what you want to hear or pick a mood, and get real songs with the reason for each one." />
+  <meta name="theme-color" content="#ffffff" />
+  <meta property="og:title" content="MusicMind" />
+  <meta property="og:description" content="Say what you want to hear or pick a mood, and get real songs with the reason for each one." />
   <meta property="og:type" content="website" />
-  <title>MusicMind — AI Music Assistant</title>
-  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&display=swap" rel="stylesheet" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ffd84d'/%3E%3Cpath d='M5 16c2.5-9 5-9 7.300 0s4.800 9 7.300 0 4.900-9 7.400 0' fill='none' stroke='%2317151d' stroke-width='3.200' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <script>
+    // Before the first paint, so the page never flashes in the wrong theme
+    try {
+      const saved = localStorage.getItem('musicmind-theme');
+      if (saved === 'light' || saved === 'dark') document.documentElement.dataset.theme = saved;
+    } catch { /* storage blocked: follow the system */ }
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Anybody:wdth,wght@92,600..850&family=Hanken+Grotesk:wght@400..700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./static/css/styles.css" />
 </head>
 <body>
+  <div class="app" id="app">
 
-  <!-- TOP BAR -->
-  <header class="topbar">
-    <div class="topbar-left">
-      <div class="logo">
-        <div class="logo-icon">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M9 18V5l12-2v13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-            <circle cx="6" cy="18" r="3" stroke="currentColor" stroke-width="2"/>
-            <circle cx="18" cy="16" r="3" stroke="currentColor" stroke-width="2"/>
-          </svg>
-        </div>
-        <span class="logo-text">MusicMind</span>
-      </div>
-      <span class="topbar-subtitle">AI Music Assistant</span>
-    </div>
-    <div class="topbar-right">
-      <div class="status-indicator" id="statusIndicator">
-        <div class="status-dot" id="statusDot"></div>
-        <span class="status-label" id="statusLabel">Connecting…</span>
-      </div>
-      <div class="provider-badge" id="providerBadge">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
-          <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-        <span id="providerName">LLM</span>
-      </div>
-    </div>
-  </header>
+    <header class="top">
+      <h1 class="logo">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7"/><path d="M5 16c2.500-9 5-9 7.300 0s4.800 9 7.300 0 4.900-9 7.400 0"/></svg>
+        MusicMind
+      </h1>
+      <p class="status" id="status" data-state="connecting"><span id="statusLabel">Connecting</span></p>
+      <button type="button" class="quiet" id="newChatBtn">New chat</button>
+      <button type="button" class="quiet" id="themeBtn">Dark theme</button>
+    </header>
 
-  <!-- MAIN LAYOUT -->
-  <main class="main-layout">
+    <aside class="side" id="side" aria-label="Moods and filters">
+      <button type="button" class="quiet close" id="sheetClose">Close</button>
 
-    <!-- LEFT PANEL: CHAT -->
-    <section class="chat-panel" aria-label="Chat interface">
-
-      <!-- Mood Quick-Select Chips -->
-      <div class="mood-chips-container">
-        <p class="mood-chips-label">Quick mood</p>
-        <div class="mood-chips">
-          <button class="mood-chip calm"      data-mood="calm"      data-message="Give me calm and soothing songs to relax">
-            <span class="mood-chip-icon">🌊</span> Calm
-          </button>
-          <button class="mood-chip happy"     data-mood="happy"     data-message="Recommend me some upbeat happy songs to lift my spirits">
-            <span class="mood-chip-icon">☀️</span> Happy
-          </button>
-          <button class="mood-chip sad"       data-mood="sad"       data-message="I'm feeling sad, recommend some emotional and melancholic songs">
-            <span class="mood-chip-icon">🌧</span> Sad
-          </button>
-          <button class="mood-chip energetic" data-mood="energetic" data-message="Give me high-energy, pump-up songs to get me going">
-            <span class="mood-chip-icon">⚡</span> Energetic
-          </button>
-          <button class="mood-chip romantic"  data-mood="romantic"  data-message="Suggest romantic and love songs for a special evening">
-            <span class="mood-chip-icon">💜</span> Romantic
-          </button>
-          <button class="mood-chip workout"   data-mood="workout"   data-message="I need intense workout music for the gym session">
-            <span class="mood-chip-icon">🔥</span> Workout
-          </button>
-          <button class="mood-chip study"     data-mood="study"     data-message="Give me calm study music to help me focus and concentrate">
-            <span class="mood-chip-icon">📚</span> Study
-          </button>
-          <button class="mood-chip party"     data-mood="party"     data-message="Recommend party songs for a night out with friends">
-            <span class="mood-chip-icon">🎉</span> Party
-          </button>
-        </div>
+      <h2>Pick a mood</h2>
+      <div class="moods" id="moods">
+        <button type="button" class="mood" data-mood="calm"      data-message="Give me calm and soothing songs to relax">Calm</button>
+        <button type="button" class="mood" data-mood="happy"     data-message="Recommend me some upbeat happy songs to lift my spirits">Happy</button>
+        <button type="button" class="mood" data-mood="sad"       data-message="I'm feeling sad, recommend some emotional and melancholic songs">Sad</button>
+        <button type="button" class="mood" data-mood="romantic"  data-message="Suggest romantic and love songs for a special evening">Romantic</button>
+        <button type="button" class="mood" data-mood="energetic" data-message="Give me high-energy, pump-up songs to get me going">Energetic</button>
+        <button type="button" class="mood" data-mood="party"     data-message="Recommend party songs for a night out with friends">Party</button>
+        <button type="button" class="mood" data-mood="workout"   data-message="I need intense workout music for the gym session">Workout</button>
+        <button type="button" class="mood" data-mood="study"     data-message="Give me calm study music to help me focus and concentrate">Study</button>
       </div>
 
-      <!-- Message History -->
-      <div class="chat-messages" id="chatMessages" role="log" aria-live="polite" aria-label="Conversation history">
-
-        <!-- Welcome Bot Message -->
-        <div class="message-row bot">
-          <div class="message-avatar" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-              <path d="M9 18V5l12-2v13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              <circle cx="6" cy="18" r="3" stroke="currentColor" stroke-width="2"/>
-              <circle cx="18" cy="16" r="3" stroke="currentColor" stroke-width="2"/>
-            </svg>
-          </div>
-          <div class="message-bubble bot-bubble">
-            <p>Hey there! 👋 I'm <strong>MusicMind</strong>, your AI music companion.</p>
-            <p>Tell me what you're feeling — a mood, a genre, an artist you love, or even a vibe like <em>"something for a rainy afternoon"</em> — and I'll find the perfect tracks for you.</p>
-          </div>
-        </div>
-
-      </div>
-
-      <!-- Typing Indicator (hidden by default) -->
-      <div class="typing-indicator" id="typingIndicator" aria-hidden="true" style="display:none;">
-        <div class="message-avatar">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-            <path d="M9 18V5l12-2v13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-            <circle cx="6" cy="18" r="3" stroke="currentColor" stroke-width="2"/>
-            <circle cx="18" cy="16" r="3" stroke="currentColor" stroke-width="2"/>
-          </svg>
-        </div>
-        <div class="typing-dots">
-          <span></span><span></span><span></span>
-        </div>
-      </div>
-
-      <!-- Chat Input -->
-      <div class="chat-input-area">
-        <div class="chat-input-wrapper">
-          <textarea
-            id="chatInput"
-            class="chat-input"
-            placeholder="Ask for a vibe, artist, genre, mood…"
-            rows="1"
-            aria-label="Type your message"
-            autocomplete="off"
-            spellcheck="true"
-          ></textarea>
-          <button class="send-button" id="sendButton" aria-label="Send message" title="Send (Enter)">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-              <line x1="22" y1="2" x2="11" y2="13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-              <polygon points="22 2 15 22 11 13 2 9 22 2" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-            </svg>
-          </button>
-        </div>
-        <p class="input-hint">Press <kbd>Enter</kbd> to send &middot; <kbd>Shift+Enter</kbd> for new line</p>
-      </div>
-
-    </section>
-
-    <!-- RIGHT PANEL: RECOMMENDATIONS -->
-    <section class="recommendations-panel" aria-label="Song recommendations">
-
-      <div class="recommendations-header">
-        <div class="recommendations-title-group">
-          <h2 class="recommendations-title">Recommendations</h2>
-          <span class="recommendations-count" id="recommendationsCount" style="display:none;"></span>
-        </div>
-        <button class="clear-btn" id="clearRecsBtn" style="display:none;" aria-label="Clear recommendations">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-            <polyline points="3 6 5 6 21 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-            <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          </svg>
-          Clear
-        </button>
-      </div>
-
-      <!-- Filters Bar (UX Feature Extension) -->
-      <div class="filters-bar" id="filtersBar">
-        <div class="filter-group">
-          <label for="filterCountry" class="filter-label">Region</label>
-          <select id="filterCountry" class="filter-select">
-            <option value="all">All Regions</option>
+      <form class="filters" id="filtersForm">
+        <h2>Filter songs</h2>
+        <label>Region
+          <select id="filterCountry">
+            <option value="all">All</option>
             <option value="india">India</option>
             <option value="international">International</option>
           </select>
-        </div>
-        <div class="filter-group">
-          <label for="filterLanguage" class="filter-label">Language</label>
-          <select id="filterLanguage" class="filter-select">
-            <option value="all">All Languages</option>
+        </label>
+        <label>Language
+          <select id="filterLanguage">
+            <option value="all">All</option>
             <option value="english">English</option>
             <option value="hindi">Hindi</option>
             <option value="punjabi">Punjabi</option>
+            <option value="tamil">Tamil</option>
             <option value="spanish">Spanish</option>
+            <option value="portuguese">Portuguese</option>
+            <option value="korean">Korean</option>
+            <option value="japanese">Japanese</option>
           </select>
-        </div>
-        <div class="filter-group">
-          <label for="filterGenre" class="filter-label">Genre</label>
-          <select id="filterGenre" class="filter-select">
-            <option value="all">All Genres</option>
-            <option value="hip-hop">Hip Hop</option>
+        </label>
+        <label>Genre
+          <select id="filterGenre">
+            <option value="all">All</option>
+            <option value="hip-hop">Hip-hop</option>
             <option value="pop">Pop</option>
-            <option value="lo-fi">Lo-Fi</option>
+            <option value="lo-fi">Lo-fi</option>
             <option value="bollywood">Bollywood</option>
+            <option value="rock">Rock</option>
             <option value="jazz">Jazz</option>
+            <option value="classical">Classical</option>
             <option value="electronic">Electronic</option>
           </select>
+        </label>
+        <div class="filter-actions" id="filterActions" hidden>
+          <button type="submit" class="main-btn">Show songs</button>
+          <button type="button" class="quiet" id="filterResetBtn">Clear</button>
         </div>
-        <button class="filter-reset-btn" id="filterResetBtn" title="Reset Filters">
-          Reset
-        </button>
-      </div>
+      </form>
+    </aside>
 
-      <!-- Taste Profile Dashboard (UX Feature) -->
-      <div class="taste-profile-dashboard" id="tasteProfileDashboard" style="display: none;">
-        <div class="dashboard-title">Acoustic Taste Analysis</div>
-        <div class="metrics-grid">
-          <div class="metric-item">
-            <div class="metric-info">
-              <span class="metric-name">Energy</span>
-              <span class="metric-val" id="metricEnergyVal">0%</span>
-            </div>
-            <div class="metric-bar-wrapper">
-              <div class="metric-bar" id="metricEnergyBar" style="width: 0%;"></div>
-            </div>
-          </div>
-          <div class="metric-item">
-            <div class="metric-info">
-              <span class="metric-name">Valence (Happiness)</span>
-              <span class="metric-val" id="metricValenceVal">0%</span>
-            </div>
-            <div class="metric-bar-wrapper">
-              <div class="metric-bar" id="metricValenceBar" style="width: 0%;"></div>
-            </div>
-          </div>
-          <div class="metric-item">
-            <div class="metric-info">
-              <span class="metric-name">Danceability</span>
-              <span class="metric-val" id="metricDanceabilityVal">0%</span>
-            </div>
-            <div class="metric-bar-wrapper">
-              <div class="metric-bar" id="metricDanceabilityBar" style="width: 0%;"></div>
-            </div>
-          </div>
-          <div class="metric-item">
-            <div class="metric-info">
-              <span class="metric-name">Acousticness</span>
-              <span class="metric-val" id="metricAcousticnessVal">0%</span>
-            </div>
-            <div class="metric-bar-wrapper">
-              <div class="metric-bar" id="metricAcousticnessBar" style="width: 0%;"></div>
-            </div>
-          </div>
+    <main class="main">
+      <div class="log" id="chatMessages" role="log" aria-live="polite" aria-label="Conversation history">
+        <div class="intro" id="intro">
+          <h2>What do you want to listen to?</h2>
+          <p>Write it in your own words, or pick a mood. You get real songs to play, with the reason for each one.</p>
         </div>
       </div>
 
-      <!-- Empty State -->
-      <div class="empty-state" id="emptyState">
-        <div class="empty-state-icon">
-          <svg width="64" height="64" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M9 18V5l12-2v13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            <circle cx="6" cy="18" r="3" stroke="currentColor" stroke-width="1.5"/>
-            <circle cx="18" cy="16" r="3" stroke="currentColor" stroke-width="1.5"/>
-          </svg>
+      <form class="composer" id="composer">
+        <button type="button" class="quiet sheet-btn" id="sheetBtn" aria-expanded="false" aria-controls="side">Moods and filters</button>
+        <div class="entry">
+          <textarea id="chatInput" rows="1" maxlength="1000" placeholder="Calm Hindi songs" aria-label="What do you want to listen to?" autocomplete="off"></textarea>
+          <button type="submit" class="main-btn" id="sendButton">Find songs</button>
         </div>
-        <h3 class="empty-state-title">Tell MusicMind what you're in the mood for…</h3>
-        <p class="empty-state-desc">Describe a feeling, a genre, an artist, or even a moment. Your personalized soundtrack awaits.</p>
-        <div class="empty-state-examples">
-          <span class="example-pill">"Songs like Blinding Lights"</span>
-          <span class="example-pill">"Chill lofi hip-hop for studying"</span>
-          <span class="example-pill">"90s Bollywood classics"</span>
-          <span class="example-pill">"Upbeat songs for running"</span>
-        </div>
+      </form>
+
+      <div class="examples" id="examples">
+        <h2>Or try one of these</h2>
+        <button type="button" class="example">Songs like Blinding Lights</button>
+        <button type="button" class="example">Chill lofi hip-hop for studying</button>
+        <button type="button" class="example">90s Bollywood classics</button>
+        <button type="button" class="example">Upbeat songs for running</button>
       </div>
+    </main>
 
-      <!-- Song Cards Grid -->
-      <div class="song-cards-grid" id="songCardsGrid" style="display:none;"></div>
-
-    </section>
-
-  </main>
-
+  </div>
   <script src="./static/js/app.js"></script>
 </body>
 </html>

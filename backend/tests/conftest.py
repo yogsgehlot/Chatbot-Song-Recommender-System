@@ -2,19 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
+import os
 from pathlib import Path
 
 import pytest
-import pytest_asyncio
 
-
-@pytest.fixture(scope="session")
-def event_loop():
-    """Create an instance of the default event loop for the test session."""
-    loop = asyncio.get_event_loop_policy().new_event_loop()
-    yield loop
-    loop.close()
+# Must be set before the app is imported: keeps the engine off the iTunes API
+os.environ["APP_ENV"] = "test"
+os.environ["CHAT_RATE_LIMIT_PER_MINUTE"] = "0"
 
 
 @pytest.fixture(scope="session")

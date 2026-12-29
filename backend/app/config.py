@@ -24,10 +24,8 @@ class Settings(BaseSettings):
 
     # ---- Application ----
     app_env: Literal["development", "production", "test"] = "development"
-    app_debug: bool = False
     app_host: str = "0.0.0.0"
     app_port: int = 8000
-    secret_key: str = Field(default="dev-secret-change-me", min_length=16)
 
     # ---- Database ----
     database_url: str = "sqlite+aiosqlite:///./data/music_recommender.db"
@@ -36,26 +34,29 @@ class Settings(BaseSettings):
     llm_provider: Literal["gemini", "openai", "anthropic", "ollama"] = "gemini"
 
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.0-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
 
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
 
     anthropic_api_key: str = ""
-    anthropic_model: str = "claude-3-5-haiku-20241022"
+    anthropic_model: str = "claude-haiku-5-5"
 
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2"
 
     # ---- Recommendation Engine ----
-    default_recommendation_count: int = 5
-    max_recommendation_count: int = 20
+    default_recommendation_count: int = Field(default=5, ge=1, le=20)
     content_weight: float = 0.6
     mood_weight: float = 0.3
     popularity_weight: float = 0.1
 
     # ---- Dataset ----
     dataset_path: str = "./data/songs.csv"
+
+    # ---- Abuse protection ----
+    # Chat messages per minute and client; each one costs up to 4 AI calls. 0 = no limit.
+    chat_rate_limit_per_minute: int = Field(default=10, ge=0)
 
     # ---- CORS ----
     cors_origins: str = "http://localhost:8000,http://127.0.0.1:8000"
@@ -77,16 +78,6 @@ class Settings(BaseSettings):
     @property
     def is_development(self) -> bool:
         return self.app_env == "development"
-
-    @property
-    def active_llm_api_key(self) -> str:
-        """Return the API key for the currently configured provider."""
-        return {
-            "gemini": self.gemini_api_key,
-            "openai": self.openai_api_key,
-            "anthropic": self.anthropic_api_key,
-            "ollama": "",  # Ollama runs locally, no key needed
-        }.get(self.llm_provider, "")
 
 
 @lru_cache

@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import logging
-
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.models.database import Feedback, Session
+from app.models.database import Recommendation, Session, Song
 from app.models.schemas import ErrorResponse, FeedbackRequest, FeedbackResponse
+from app.services.feedback_service import save_feedback
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/feedback", tags=["Feedback"])
 
 
@@ -20,11 +18,13 @@ router = APIRouter(prefix="/feedback", tags=["Feedback"])
     "",
     response_model=FeedbackResponse,
     responses={
-        404: {"model": ErrorResponse, "description": "Session not found"},
-        400: {"model": ErrorResponse},
+        404: {"model": ErrorResponse, "description": "Session or song not found"},
     },
     summary="Submit feedback on a song recommendation",
-    description="Like, dislike, or skip a recommended song. Feedback influences future recommendations in the same session.",
+    description=(
+        "Like, dislike, or skip a recommended song. "
+        "Feedback influences future recommendations in the same session."
+    ),
 )
 async def submit_feedback(
     request: FeedbackRequest,
@@ -42,38 +42,23 @@ async def submit_feedback(
             detail=f"Session {request.session_id!r} not found. Start a chat first.",
         )
 
-    # Check if feedback already exists for this song in this session
-    existing = await db.execute(
-        select(Feedback).where(
-            Feedback.session_id == request.session_id,
-            Feedback.song_id == request.song_id,
+    # Songs found on iTunes are not in the songs table, but were recommended in this session
+    is_known = await db.scalar(
+        select(
+            exists().where(Song.id == request.song_id)
+            | exists().where(
+                Recommendation.session_id == request.session_id,
+                Recommendation.song_id == request.song_id,
+            )
         )
     )
-    existing_feedback = existing.scalar_one_or_none()
+    if not is_known:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Song {request.song_id!r} not found",
+        )
 
-    if existing_feedback:
-        # Update existing feedback
-        existing_feedback.feedback_type = request.feedback_type
-        logger.info(
-            "Updated feedback: session=%s, song=%s, type=%s",
-            request.session_id,
-            request.song_id,
-            request.feedback_type,
-        )
-    else:
-        # Create new feedback
-        feedback = Feedback(
-            session_id=request.session_id,
-            song_id=request.song_id,
-            feedback_type=request.feedback_type,
-        )
-        db.add(feedback)
-        logger.info(
-            "New feedback: session=%s, song=%s, type=%s",
-            request.session_id,
-            request.song_id,
-            request.feedback_type,
-        )
+    await save_feedback(db, request.session_id, request.song_id, request.feedback_type)
 
     return FeedbackResponse(
         success=True,

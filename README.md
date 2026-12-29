@@ -1,15 +1,14 @@
 # MusicMind — Conversational AI Music Recommender System
 
 [![Python Version](https://img.shields.io/badge/python-3.13-blue.svg)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.109+-009688.svg)](https://fastapi.tiangolo.com/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
 [![LangGraph](https://img.shields.io/badge/LangGraph-Stateful--AI-orange.svg)](https://github.com/langchain-ai/langgraph)
-[![Spotify API](https://img.shields.io/badge/Spotify--API-Integrated-1ED760.svg)](https://developer.spotify.com/documentation/web-api/)
 [![Docker](https://img.shields.io/badge/Docker-Containerized-2496ED.svg)](https://www.docker.com/)
 
-An end-to-end Agentic AI Music Recommendation & Chatbot system that uses FastAPI, LangGraph stateful conversation workflows, Spotify/iTunes API integrations, and a hybrid content-based recommendation engine.
+An end-to-end Agentic AI Music Recommendation & Chatbot system that uses FastAPI, LangGraph stateful conversation workflows, a database of 56,000+ real songs, and a hybrid content-based recommendation engine.
 
 ### Tags / Topics for GitHub
-`#recommender-system` `#fastapi` `#langgraph` `#spotify-api` `#machine-learning` `#chatbot` `#vanilla-js` `#python-313` `#ai-music-assistant` `#agentic-ai` `#content-based-filtering` `#docker` `#sqlite3` `#glassmorphism` `#web-audio-api`
+`#recommender-system` `#fastapi` `#langgraph` `#machine-learning` `#chatbot` `#vanilla-js` `#python-313` `#ai-music-assistant` `#agentic-ai` `#content-based-filtering` `#docker` `#sqlite3`
 
 ---
 
@@ -19,11 +18,11 @@ This project evolves from a basic university song recommender into a production-
 
 * Stateful multi-turn conversational chat
 * Music preference extraction & refinement using LLMs
-* External API catalog ingestion (Spotify & iTunes Search integration)
-* Free keyless fallback for instant real-world track retrieval
+* A SQLite catalog of 56,000+ real Spotify tracks with measured audio features
+* Free, keyless iTunes fallback for artists and eras the catalog doesn't cover
 * Hybrid content-based scoring (TF-IDF + Cosine Similarity)
 * Dynamic UX analysis (Valence, Danceability, Energy metrics)
-* Session-based user feedback loops (Like / Dislike personalization)
+* Session-based user feedback loops (Like / Dislike buttons, or "I like the second one" in the chat)
 * Production-ready Docker containerization
 
 ---
@@ -33,14 +32,14 @@ This project evolves from a basic university song recommender into a production-
 ## Agentic AI / NLP
 
 * **LangGraph:** Stateful multi-turn conversation orchestrator
-* **Gemini AI / OpenAI / Anthropic:** Structured preference extraction
+* **Gemini AI / OpenAI / Anthropic / Ollama (local):** Structured preference extraction
 * **Pydantic v2:** Response schemas and settings validation
 
 ## Recommender & Data Processing
 
-* **Scikit-learn:** Cosine similarity & MinMaxScaler
+* **Scikit-learn:** TF-IDF & cosine similarity
 * **Pandas & NumPy:** Ingest, clean, and score datasets
-* **External APIs:** Spotify Web API (spotipy) & iTunes Search API
+* **iTunes Search API:** Fallback when the catalog has too few matches
 
 ## Backend / API
 
@@ -50,8 +49,8 @@ This project evolves from a basic university song recommender into a production-
 
 ## Frontend
 
-* **Vanilla HTML5 & CSS3:** Sleek "Classic Champagne & Gold" glassmorphic UI
-* **Vanilla JavaScript:** Real-time web audio, metrics aggregation, state management
+* **Vanilla HTML5 & CSS3:** One simple page in a light and a dark theme, for desktop and phone
+* **Vanilla JavaScript:** Chat, moods, filters, embedded players, state management
 
 ## Deployment / Testing
 
@@ -62,13 +61,26 @@ This project evolves from a basic university song recommender into a production-
 
 # Dataset
 
-The system supports two catalog modes:
+Recommendations come from the `songs` table in the database: 56,654 real Spotify tracks by about
+22,000 artists, with Spotify's measured energy, valence, danceability, acousticness and tempo.
 
-1. **Curated In-Memory Catalog:**
-   - Source: `backend/data/songs.csv`
-   - Generated using a custom dataset builder containing 204 highly diverse pop, lofi, hip-hop, classical, rock, Bollywood, and Punjabi songs.
-2. **Global Real-World API Catalog:**
-   - Instantly fetches tracks from the **Spotify Web API** or **iTunes API** (over 100M songs, real artwork, and 30-second preview streams).
+| Source | Provides | Licence |
+|---|---|---|
+| [Spotify Tracks Dataset](https://huggingface.co/datasets/maharshipandya/spotify-tracks-dataset) (Hugging Face) | Genre, audio features | BSD |
+| [Spotify Tracks Dataset](https://www.kaggle.com/datasets/gauthamvijayaraj/spotify-tracks-dataset-updated-every-week) (Kaggle) | Language, year, cover art, audio features | Apache 2.0 |
+
+`backend/scripts/build_catalog.py` cleans and merges both into `backend/data/songs.csv`. At startup
+the app loads that file into the database, and does so again only when the file has changed.
+
+**Known limits**
+
+* Only about a quarter of the songs have a release year, because the larger source has none. Requests
+  such as "90s rock" are therefore mostly answered from iTunes.
+* Some songs have no language or genre. The sources contain some wrong language labels too,
+  mainly for composers who work in several Indian languages.
+* The catalog is a snapshot: newer releases are only found through iTunes.
+* Both datasets were collected from Spotify, whose developer terms may restrict redistribution.
+  Check them before using the catalog commercially.
 
 ---
 
@@ -93,28 +105,29 @@ Chatbot-Song-Recommender-System/
 │   ├── app/
 │   │   ├── ai/                 # Intent classification, prompts, LangGraph workflow
 │   │   ├── api/v1/             # Endpoints (chat, songs, feedback)
-│   │   ├── core/               # Configuration settings
-│   │   ├── db/                 # Database session management
+│   │   ├── db/                 # Database sessions, loading the song catalog
 │   │   ├── models/             # SQLAlchemy ORM and Pydantic schemas
-│   │   ├── recommender/        # Cosine ranking, exploration jitter, Spotify/iTunes API
+│   │   ├── recommender/        # Matching, ranking, evaluation, iTunes fallback
 │   │   │   ├── engine.py
+│   │   │   ├── evaluator.py
 │   │   │   └── external_provider.py
 │   │   ├── services/           # Business logic orchestrators
+│   │   ├── config.py           # Configuration settings
 │   │   └── main.py             # FastAPI App root
 │   │
 │   ├── data/
-│   │   └── songs.csv           # Seed song catalog
+│   │   └── songs.csv           # Real song catalog, loaded into the database
 │   │
 │   ├── scripts/
-│   │   └── generate_sample_data.py
+│   │   ├── build_catalog.py    # Rebuilds songs.csv from the two source datasets
+│   │   └── evaluate_engine.py  # Offline quality metrics
 │   │
 │   ├── tests/                  # Pytest unit and integration test suite
 │   │   ├── integration/
 │   │   └── unit/
 │   │
 │   ├── Dockerfile
-│   ├── pyproject.toml
-│   └── requirements.txt
+│   └── pyproject.toml          # Dependencies
 │
 ├── docs/
 │   └── project_report.md       # Full university report compilation
@@ -122,10 +135,10 @@ Chatbot-Song-Recommender-System/
 ├── frontend/
 │   ├── static/
 │   │   ├── css/
-│   │   │   └── styles.css      # "Champagne & Gold" theme rules
+│   │   │   └── styles.css      # Layout, type and both themes
 │   │   └── js/
-│   │       └── app.js          # Chat and metrics visualization logic
-│   └── index.html              # Main workspace dashboard
+│   │       └── app.js          # Chat, moods, filters and songs
+│   └── index.html              # The page
 │
 ├── docker-compose.yml
 ├── README.md
@@ -137,11 +150,16 @@ Chatbot-Song-Recommender-System/
 # Features
 
 * **LangGraph Cognitive Flow:** Intent classification, extraction, retrieve candidates, rank, explain, and respond.
-* **Spotify / iTunes Dual Ingestion:** Real-time API query that resolves track details, covers, and audio preview links.
-* **Dynamic Taste Profile Dashboard:** Client-side aggregation and animation of the recommendations' acoustic metadata.
-* **Interactive Gold Filters:** Country (India/International), language, and genre filtering dropdowns.
-* **Onboarding Quick-Pills:** Instant clickable prompts for first-time visitors.
-* **Hermetic Fallbacks:** Fallback to local files if offline; bypass external APIs during tests.
+* **Real Song Database:** 56,000+ Spotify tracks. The cover plays the song in Spotify's embedded player.
+* **iTunes Fallback:** Finds artists and eras the catalog doesn't cover, with covers and 30-second previews.
+* **Eight Moods:** One click gives matching songs. Each mood has its own colour, and every answer takes the colour of the mood its songs sound like.
+* **Adjust the Result:** "More energy", "Calmer", "Happier" and "Sadder" move on from the measured sound of the current songs.
+* **Measurements at a Glance:** Average energy, happiness, danceability and acousticness of the songs in each answer.
+* **Light and Dark Theme:** Follows the system until you choose one.
+* **Filters:** Region (India/International), language, and genre, applied exactly rather than left to the AI.
+* **Example Requests:** Clickable prompts for first-time visitors.
+* **Works Offline From iTunes:** Uses only the database if iTunes is unreachable, and always during tests.
+* **Rate Limit:** 10 chat messages per minute and client by default, to protect the AI quota.
 * **Exploration Jitter:** Stochastic ranking diversity prevents deterministic recommendation loops.
 
 ---
@@ -149,31 +167,28 @@ Chatbot-Song-Recommender-System/
 # Recommender System Pipeline
 
 ```text
-       User Query
+       User Query  +  Page Filters
            │
            ▼
     LangGraph Agent
-           │
-  (Extract Preferences)
-           │
-           ├──► Spotify API (If configured) ───┐
-           │                                    ├─► Ingest Real Tracks
-           ├──► iTunes API (Keyless Fallback) ──┘
+  (Intent, Preferences)
            │
            ▼
-  Local TF-IDF Catalog (Backup)
+  Song Database: match artist, language, region, genre, era
+           │
+           ├──► too few matches ──► iTunes API fills the rest
            │
            ▼
-  Scoring Engine (Mood + Popularity + Feedback)
+  Scoring (Genre/Mood TF-IDF + Audio Features + Popularity + Likes)
            │
            ▼
-  Exploration Jitter (Diversity Variance)
+  Exploration Jitter, max. 2 songs per artist
            │
            ▼
   LangGraph Explanation Generator (LLM reasons)
            │
            ▼
-  Visual Taste Dashboard & Gold Cards Grid
+  Answer & Song List
 ```
 
 ---
@@ -211,15 +226,7 @@ source .venv/bin/activate
 
 ```bash
 cd backend
-pip install -r requirements.txt
-```
-
----
-
-# Generate Curated Data
-
-```bash
-python scripts/generate_sample_data.py
+pip install -e ".[dev]"
 ```
 
 ---
@@ -237,10 +244,6 @@ Open `.env` and fill in your keys:
 ```env
 # LLM Configuration
 GEMINI_API_KEY=your-gemini-api-key-here
-
-# Spotify Credentials (Optional - Falls back to keyless iTunes API if empty)
-SPOTIFY_CLIENT_ID=your-spotify-client-id
-SPOTIFY_CLIENT_SECRET=your-spotify-client-secret
 ```
 
 ---
@@ -251,13 +254,29 @@ SPOTIFY_CLIENT_SECRET=your-spotify-client-secret
 uvicorn app.main:app --reload --port 8000
 ```
 
+Then open http://localhost:8000. The first start takes about 10 seconds longer, while the song
+catalog is loaded into the database.
+
 ---
 
 # Run Tests
 
 ```bash
 pytest tests/ -v
+ruff check .
 ```
+
+---
+
+# Rebuild the Song Catalog (optional)
+
+Download `dataset.csv` and `spotify_tracks.csv` from the two sources listed under *Dataset*, then:
+
+```bash
+python scripts/build_catalog.py path/to/dataset.csv path/to/spotify_tracks.csv
+```
+
+Restart the server to load the new songs into the database.
 
 ---
 
@@ -279,7 +298,8 @@ Handles conversational messages, extracts preferences, and returns matched recom
 ```json
 {
   "message": "Give me some high energy hip hop tracks",
-  "session_id": "session-1234"
+  "session_id": "session-1234",
+  "filters": { "region": null, "language": "english", "genre": null }
 }
 ```
 
@@ -287,31 +307,32 @@ Handles conversational messages, extracts preferences, and returns matched recom
 ```json
 {
   "session_id": "session-1234",
-  "message": "Here are 5 high-energy hip-hop tracks to get you moving!",
+  "message": "Here are some high-energy tracks to get you moving!",
   "intent": "recommendation",
   "recommendations": [
     {
       "song": {
-        "id": "it_1440854444",
-        "title": "HUMBLE.",
-        "artist": "Kendrick Lamar",
-        "album": "DAMN.",
-        "genre": "hip-hop",
+        "id": "6huNf4dutXRjJyGn7f5BPS",
+        "title": "Pray For Me",
+        "artist": "The Weeknd, Kendrick Lamar",
+        "album": "The Highlights",
+        "genre": "pop",
         "language": "english",
-        "year": 2017,
-        "energy": 0.81,
-        "valence": 0.42,
-        "tempo": 150.0,
-        "danceability": 0.90,
-        "acousticness": 0.01,
-        "preview_url": "https://audio-ssl.itunes.apple.com/.../preview.mp3",
-        "cover_url": "https://is1-ssl.mzstatic.com/image/thumb/...",
-        "popularity": 85
+        "year": 2021,
+        "energy": 0.678,
+        "valence": 0.196,
+        "tempo": 100.626,
+        "danceability": 0.732,
+        "acousticness": 0.087,
+        "mood_tags": [],
+        "popularity": 75,
+        "preview_url": null,
+        "cover_url": "https://i.scdn.co/image/ab67616d00001e0212a76d1b13ef07188f7dfbc9"
       },
       "score": 0.942,
       "reasons": [
         "Matches high energy requests",
-        "Classic Kendrick Lamar hip-hop beat"
+        "Danceable track with Kendrick Lamar"
       ],
       "rank": 1
     }
@@ -327,7 +348,7 @@ Submits session feedback to bias future recommendations.
 ### Sample Request
 ```json
 {
-  "song_id": "it_1440854444",
+  "song_id": "6huNf4dutXRjJyGn7f5BPS",
   "session_id": "session-1234",
   "feedback_type": "like"
 }
@@ -357,9 +378,9 @@ docker-compose up --build
 # Resume Highlights
 
 * **Designed Stateful AI Agent:** Built multi-turn music assistant utilizing LangGraph state machines, reducing conversational failure rates by handling refinements seamlessly.
-* **Engineered Dual API Ingestion System:** Constructed an external provider layer merging Spotify API with an iTunes Search API fallback to deliver real-world songs, cover art, and preview audios.
+* **Built a Real Song Database:** Cleaned and merged two public datasets into 56,000+ Spotify tracks with measured audio features, with an iTunes Search API fallback for songs outside the catalog.
 * **Implemented Custom Hybrid Recommender:** Formulated a content-based indexing and scoring pipeline combining TF-IDF, Cosine Similarity, and dynamic session-based liked-song weights.
-* **Constructed High-End UI/UX Dashboard:** Designed a glassmorphic dashboard showcasing real-time animated acoustic taste parameters (Valence, Energy, etc.).
+* **Designed a Clear Interface:** Built a responsive page without a framework, where the measured energy and valence of the songs set the colour of each answer and drive one-click adjustments.
 
 ---
 

@@ -1,27 +1,26 @@
-version: "3.9"
-
 services:
   backend:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     container_name: music-recommender-api
     ports:
       - "8000:8000"
     volumes:
-      - ./backend:/app
-      - music-data:/app/data
+      - ./backend:/app/backend
+      - ./frontend:/app/frontend
+      - music-db:/app/db
     env_file:
       - ./backend/.env
     environment:
-      - DATABASE_URL=sqlite+aiosqlite:///./data/music_recommender.db
+      - DATABASE_URL=sqlite+aiosqlite:////app/db/music_recommender.db
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 15s
+      start_period: 30s
 
   # Uncomment to add PostgreSQL for production
   # db:
@@ -42,5 +41,5 @@ services:
   #     retries: 5
 
 volumes:
-  music-data:
+  music-db:
   # postgres-data:

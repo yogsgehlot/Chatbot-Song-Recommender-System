@@ -8,23 +8,24 @@ Usage:
 
 from __future__ import annotations
 
-import os
 import sys
+from pathlib import Path
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+import numpy as np
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(BACKEND_DIR))
 
 from app.recommender.engine import RecommendationEngine
 from app.recommender.evaluator import RecommendationEvaluator
 
 
 def main() -> None:
-    dataset_path = "./data/songs.csv"
-    if not os.path.exists(dataset_path):
-        print(f"Error: Dataset not found at {dataset_path}. Run generate_sample_data.py first.")
-        sys.exit(1)
+    # The ranking has a little randomness; fix it so that runs can be compared
+    np.random.seed(42)
 
     print("Loading recommendation engine...")
-    engine = RecommendationEngine.load(dataset_path)
+    engine = RecommendationEngine.load(BACKEND_DIR / "data" / "songs.csv")
 
     print("Initializing evaluator...")
     evaluator = RecommendationEvaluator(engine)

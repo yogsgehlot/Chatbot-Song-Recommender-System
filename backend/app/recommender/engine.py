@@ -2,24 +2,22 @@
 Content-based music recommendation engine.
 
 Algorithm:
-1. Load the music catalog (CSV → DataFrame)
-2. Build hybrid feature vectors per song:
-   - Numerical: energy, valence, tempo (normalized), danceability, acousticness
-   - Categorical: genre (one-hot), language (one-hot), mood_tags (multi-hot)
-3. Given user preferences (MusicPreference), score each song:
-   - Mood match: valence/energy alignment with stated mood
-   - Feature similarity: cosine similarity to preference vector
-   - Popularity boost: log-normalized popularity
-4. Apply hard filters (language, genre) then rank by score
-5. Apply diversity: no more than 2 songs per artist in top-N
+1. Load the catalog of real Spotify tracks (songs table, or a CSV in tests and evaluation)
+2. Build two feature sets per song:
+   - Numerical: energy, valence, danceability, acousticness, tempo (all scaled to 0-1)
+   - Text: TF-IDF over genre and mood tags
+3. Keep only songs that match what the user named: artist, language, region, genre, era
+4. Score what is left by mood fit, text similarity, popularity and similarity to liked songs
+5. Pick the top N, with at most 2 songs per artist
 
-This engine is fully offline and deterministic — no LLM calls.
+If the catalog has too few matches (for example an artist it doesn't contain), the remaining
+places are filled from Apple's iTunes catalog.
 """
 
 from __future__ import annotations
 
 import logging
-import math
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -28,14 +26,14 @@ import numpy as np
 import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
-from sklearn.preprocessing import MinMaxScaler
+
+from app.recommender.external_provider import ExternalMusicProvider, parse_decade
 
 logger = logging.getLogger(__name__)
 
 
 # =============================================================================
-# Mood → Feature Mapping
-# Maps natural language moods to approximate audio feature targets
+# Vocabulary: how requests map to audio features and catalog values
 # =============================================================================
 
 MOOD_FEATURES: dict[str, dict[str, float]] = {
@@ -59,17 +57,113 @@ MOOD_FEATURES: dict[str, dict[str, float]] = {
     "chill":        {"energy": 0.30, "valence": 0.60, "tempo_norm": 0.32},
 }
 
+# Other words for the moods above, including activities
+MOOD_SYNONYMS: dict[str, str] = {
+    "relaxed": "relaxing", "relax": "relaxing", "soothing": "relaxing", "soft": "calm",
+    "joyful": "happy", "cheerful": "happy", "fun": "happy", "excited": "energetic",
+    "emotional": "sad", "heartbroken": "sad", "heartbreak": "sad", "lonely": "sad",
+    "nostalgic": "melancholic", "moody": "melancholic", "angry": "intense",
+    "inspirational": "motivational", "uplifting": "motivational",
+    "gym": "workout", "exercise": "workout", "running": "workout", "run": "workout",
+    "studying": "study", "reading": "study", "work": "focus", "working": "focus",
+    "coding": "focus", "sleep": "peaceful", "sleeping": "peaceful", "meditation": "peaceful",
+    "yoga": "peaceful", "partying": "party", "dancing": "dance", "driving": "upbeat",
+    "travel": "upbeat", "road trip": "upbeat", "wedding": "dance", "dinner": "chill",
+}
+
 ENERGY_LEVEL_MAP: dict[str, tuple[float, float]] = {
     "low":    (0.0, 0.40),
     "medium": (0.30, 0.70),
     "high":   (0.60, 1.0),
 }
 
+# Tempo in BPM
 TEMPO_MAP: dict[str, tuple[float, float]] = {
-    "slow":   (0.0, 0.40),
-    "medium": (0.30, 0.65),
-    "fast":   (0.55, 1.0),
+    "slow":   (0.0, 100.0),
+    "medium": (90.0, 130.0),
+    "fast":   (120.0, 300.0),
 }
+
+# What people call a genre -> what the catalog calls it
+GENRE_ALIASES: dict[str, list[str]] = {
+    "rock": ["rock", "alt-rock", "hard-rock", "psych-rock", "punk-rock", "grunge", "rock-n-roll"],
+    "metal": ["metal", "heavy-metal", "metalcore", "black-metal", "death-metal"],
+    "indie": ["indie", "indie-pop"], "house": ["house", "deep-house", "progressive-house"],
+    "electronic": ["electronic", "edm", "house", "deep-house", "progressive-house", "techno",
+                   "trance", "electro", "dubstep", "drum-and-bass", "dance"],
+    "lofi": ["lo-fi"], "lofihiphop": ["lo-fi"], "lofibeats": ["lo-fi"],
+    "rap": ["hip-hop"], "rnb": ["r&b"], "randb": ["r&b"], "rhythmandblues": ["r&b"],
+    "hindi": ["bollywood"], "filmi": ["bollywood"], "indian": ["bollywood", "indian pop",
+                                                               "indian film", "punjabi"],
+    "indianclassical": ["classical"], "punjabipop": ["punjabi"], "bhangra": ["punjabi"],
+    "kollywood": ["indian film"], "tollywood": ["indian film"], "movie": ["soundtrack"],
+    "instrumental": ["ambient", "piano", "classical", "lo-fi", "soundtrack"],
+    "folk": ["folk", "singer-songwriter", "acoustic"], "world": ["latin", "afrobeat"],
+}
+# "Hindi pop", "Korean pop"...: the catalog has its own genre name for pop in these languages
+INDIAN_POP = ["bollywood", "indian pop", "indian film", "punjabi"]
+POP_IN_LANGUAGE: dict[str, list[str]] = {
+    "hindi": INDIAN_POP, "punjabi": INDIAN_POP, "tamil": INDIAN_POP, "telugu": INDIAN_POP,
+    "malayalam": INDIAN_POP, "korean": ["k-pop"], "japanese": ["j-pop"], "spanish": ["latin"],
+    "chinese": ["mandopop", "cantopop"],
+}
+LANGUAGE_ALIASES = {"mandarin": "chinese", "cantonese": "chinese", "brazilian": "portuguese"}
+
+INDIAN_LANGUAGES = {"hindi", "punjabi", "tamil", "telugu", "malayalam"}
+INDIAN_GENRES = set(INDIAN_POP)
+
+NEW_MUSIC = (2020, 9999)
+OLD_MUSIC = (0, 1999)
+ERA_WORDS: dict[str, tuple[int, int]] = {
+    "modern": NEW_MUSIC, "recent": NEW_MUSIC, "new": NEW_MUSIC, "latest": NEW_MUSIC,
+    "classic": OLD_MUSIC, "classics": OLD_MUSIC, "old": OLD_MUSIC, "retro": OLD_MUSIC,
+    "vintage": OLD_MUSIC,
+}
+
+# Which filter to give up first when no song matches all of them
+RELAX_ORDER = ["era", "genre", "region", "language", "artist"]
+
+# Once the user has liked a song, likes decide between this many songs that fit the request best
+LIKED_SONGS_WEIGHT = 0.25
+LIKED_SONGS_POOL = 200
+
+# How far from the requested energy and valence a song may be. The next one is used if too few match
+POINT_RADII = (0.07, 0.12, 0.2, 0.35)
+
+NUMERIC_FEATURES = ["energy", "valence", "danceability", "acousticness"]
+TEXT_COLUMNS = ["album", "genre", "language", "mood_tags", "preview_url", "cover_url"]
+
+
+def _norm(text: Any) -> str:
+    """'A.R. Rahman' and 'AR Rahman' -> 'arrahman'."""
+    return re.sub(r"\W+", "", str(text or "").lower())
+
+
+def _tag(genre: str) -> str:
+    return genre.replace(" ", "-")
+
+
+def read_catalog_csv(path: str | Path) -> pd.DataFrame:
+    """Read a catalog file. Only empty cells are missing: some songs are called "None" or "NA"."""
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"Song catalog not found at {path}")
+    return pd.read_csv(path, dtype={"id": str}, keep_default_na=False, na_values=[""])
+
+
+def _era_range(era: str) -> tuple[int, int] | None:
+    decade = parse_decade(era)
+    return (decade, decade + 9) if decade else ERA_WORDS.get(era.lower().strip())
+
+
+def _mood_targets(preferences: dict[str, Any]) -> dict[str, float] | None:
+    """Audio feature targets for the requested mood, or for the activity if no mood was given."""
+    for key in ("mood", "activity"):
+        word = str(preferences.get(key) or "").lower().strip()
+        targets = MOOD_FEATURES.get(MOOD_SYNONYMS.get(word, word))
+        if targets:
+            return targets
+    return None
 
 
 # =============================================================================
@@ -81,18 +175,15 @@ class RecommendationEngine:
     """
     Content-based music recommendation engine.
 
-    Load once at application startup via the `load()` class method,
-    then use `recommend()` for each user query.
+    Load once at application startup, then use `recommend()` for each user query.
     """
 
-    def __init__(self, songs_df: pd.DataFrame) -> None:
-        self._df = songs_df.copy()
-        self._scaler = MinMaxScaler()
-        self._tfidf: TfidfVectorizer | None = None
-        self._tfidf_matrix: np.ndarray | None = None
-        self._num_features: np.ndarray | None = None
+    def __init__(
+        self, songs_df: pd.DataFrame, weights: dict[str, float] | None = None
+    ) -> None:
+        self._df = self._validate_and_clean(songs_df)
+        self._weights = weights or {"content": 0.6, "mood": 0.3, "popularity": 0.1}
         self._build_index()
-        from app.recommender.external_provider import ExternalMusicProvider
         self.external_provider = ExternalMusicProvider()
 
     # ------------------------------------------------------------------
@@ -100,79 +191,74 @@ class RecommendationEngine:
     # ------------------------------------------------------------------
 
     @classmethod
-    def load(cls, dataset_path: str | Path) -> "RecommendationEngine":
+    def load(cls, dataset_path: str | Path) -> RecommendationEngine:
         """
-        Load the song catalog from a CSV file and build the recommendation index.
-        Expected columns: id, title, artist, genre, language, year, energy,
-                          valence, tempo, danceability, acousticness, popularity, mood_tags
+        Load the catalog straight from a CSV file (the app itself reads the database).
+        Required columns: id, title, artist. See scripts/build_catalog.py for the rest.
         """
-        path = Path(dataset_path)
-        if not path.exists():
-            raise FileNotFoundError(
-                f"Dataset not found at {path}. "
-                "Run: python scripts/generate_sample_data.py"
-            )
-
-        df = pd.read_csv(path, dtype={"id": str})
-        df = cls._validate_and_clean(df)
-        logger.info("Loaded %d songs from %s", len(df), path)
-        return cls(df)
+        return cls(read_catalog_csv(dataset_path))
 
     @staticmethod
-    def _validate_and_clean(df: pd.DataFrame) -> pd.DataFrame:
-        """Ensure required columns exist and clean data."""
-        required = ["id", "title", "artist"]
-        missing = [c for c in required if c not in df.columns]
+    def _validate_and_clean(songs: pd.DataFrame) -> pd.DataFrame:
+        """Ensure all columns exist, with an empty value (NaN) where something is unknown."""
+        missing = [c for c in ("id", "title", "artist") if c not in songs.columns]
         if missing:
-            raise ValueError(f"Dataset missing required columns: {missing}")
+            raise ValueError(f"Catalog is missing required columns: {missing}")
 
-        # Fill optional columns with sensible defaults
-        df["genre"] = df.get("genre", pd.Series(["unknown"] * len(df))).fillna("unknown")
-        df["language"] = df.get("language", pd.Series(["english"] * len(df))).fillna("english").str.lower()
-        df["energy"] = pd.to_numeric(df.get("energy", 0.5), errors="coerce").fillna(0.5)
-        df["valence"] = pd.to_numeric(df.get("valence", 0.5), errors="coerce").fillna(0.5)
-        df["tempo"] = pd.to_numeric(df.get("tempo", 120.0), errors="coerce").fillna(120.0)
-        df["danceability"] = pd.to_numeric(df.get("danceability", 0.5), errors="coerce").fillna(0.5)
-        df["acousticness"] = pd.to_numeric(df.get("acousticness", 0.5), errors="coerce").fillna(0.5)
-        df["popularity"] = pd.to_numeric(df.get("popularity", 0), errors="coerce").fillna(0).astype(int)
-        df["year"] = pd.to_numeric(df.get("year", 2000), errors="coerce").fillna(2000).astype(int)
-        df["mood_tags"] = df.get("mood_tags", pd.Series([""] * len(df))).fillna("")
-
-        # Remove duplicates
-        df = df.drop_duplicates(subset=["title", "artist"]).reset_index(drop=True)
-        return df
+        df = songs.dropna(subset=["id", "title", "artist"]).copy()
+        for column in TEXT_COLUMNS:
+            if column not in df:
+                df[column] = None
+        df["mood_tags"] = df["mood_tags"].map(
+            lambda tags: ",".join(tags) if isinstance(tags, list) else tags
+        )
+        for column in TEXT_COLUMNS:
+            values = df[column].astype(object)
+            df[column] = values.where(values.notna() & (values != ""), None)
+        for column in ("genre", "language"):
+            df[column] = [v.lower() if isinstance(v, str) else None for v in df[column]]
+        for column in [*NUMERIC_FEATURES, "tempo", "year", "popularity"]:
+            df[column] = pd.to_numeric(df[column], errors="coerce") if column in df else np.nan
+        df["popularity"] = df["popularity"].fillna(0)
+        return df.drop_duplicates(subset=["title", "artist"]).reset_index(drop=True)
 
     def _build_index(self) -> None:
-        """Pre-compute feature matrices for fast similarity lookups."""
+        """Pre-compute everything a request needs, so each one only does array lookups."""
         df = self._df
 
-        # 1. Numerical feature matrix
-        num_cols = ["energy", "valence", "danceability", "acousticness"]
-        num_matrix = df[num_cols].values.astype(float)
-
-        # Normalize tempo to [0, 1]
-        tempo_norm = (df["tempo"].values - df["tempo"].min()) / (
-            df["tempo"].max() - df["tempo"].min() + 1e-8
+        # Tempo on a 0-1 scale from 60 to 180 BPM
+        self._tempo_norm = ((df["tempo"].fillna(120.0) - 60) / 120).clip(0, 1).to_numpy()
+        self._num_features = np.column_stack(
+            [df[NUMERIC_FEATURES].fillna(0.5).to_numpy(dtype=float), self._tempo_norm]
         )
-        self._num_features = np.column_stack([num_matrix, tempo_norm])
+        self._popularity = (df["popularity"] / 100).clip(0, 1).to_numpy(dtype=float)
 
-        # 2. TF-IDF over text tags (genre + mood_tags)
-        text_corpus = (
-            df["genre"].str.lower()
-            + " "
-            + df["mood_tags"].astype(str).str.lower()
-            + " "
-            + df["artist"].str.lower()
+        genres = df["genre"].fillna("")
+        self._genres = [[g.strip() for g in value.split(",") if g.strip()] for value in genres]
+        self._rows_by_genre: dict[str, list[int]] = {}
+        for row, names in enumerate(self._genres):
+            for name in names:
+                self._rows_by_genre.setdefault(name, []).append(row)
+        self._artists = [[_norm(a) for a in value.split(",")] for value in df["artist"]]
+        self._artist_text = df["artist"].map(_norm)
+        self._title_text = df["title"].map(_norm)
+        self._base_title = df["title"].str.replace(r"[(\[].*|\s-\s.*", "", regex=True).map(_norm)
+        self._rows_by_id = {song_id: row for row, song_id in enumerate(df["id"])}
+        self._is_indian = (
+            df["language"].isin(INDIAN_LANGUAGES).to_numpy()
+            | np.array([bool(INDIAN_GENRES & set(g)) for g in self._genres], dtype=bool)
         )
-        self._tfidf = TfidfVectorizer(max_features=500, ngram_range=(1, 2))
-        self._tfidf_matrix = self._tfidf.fit_transform(text_corpus).toarray()
 
-        logger.info(
-            "Built recommendation index: %d songs, %d numerical features, %d text features",
-            len(df),
-            self._num_features.shape[1],
-            self._tfidf_matrix.shape[1],
-        )
+        # Every genre is one word ("indian-film"), so "happy-hardcore" doesn't match a happy mood
+        moods = df["mood_tags"].fillna("").str.replace(",", " ")
+        text = [" ".join([*map(_tag, gs), m]) for gs, m in zip(self._genres, moods, strict=True)]
+        self._tfidf = TfidfVectorizer(token_pattern=r"[^\s]+")
+        try:
+            self._tfidf_matrix = self._tfidf.fit_transform(text)
+        except ValueError:  # no song has any tag
+            self._tfidf = None
+
+        logger.info("Built recommendation index for %d songs", len(df))
 
     @property
     def catalog_size(self) -> int:
@@ -192,7 +278,8 @@ class RecommendationEngine:
         n: int = 5,
         exclude_ids: list[str] | None = None,
         liked_ids: list[str] | None = None,
-        weights: dict[str, float] | None = None,
+        use_external: bool = True,
+        filters: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """
         Generate ranked recommendations from user preferences.
@@ -202,73 +289,67 @@ class RecommendationEngine:
             n: Number of recommendations to return
             exclude_ids: Song IDs to exclude (previously recommended / disliked)
             liked_ids: Song IDs the user liked in this session
-            weights: Override default scoring weights
+            use_external: Fill up from iTunes if the catalog has too few matches
+            filters: Region, language, genre or energy and valence (how the songs should sound)
+                picked on the page; these override preferences
 
         Returns:
-            List of song dicts with score and reasons fields
+            Song dicts with score, reasons and `exact_match`. That is False if nothing matched
+            the request and these are only the closest songs. May return fewer than n songs.
         """
-        # Try fetching real tracks from Spotify/iTunes first (skip during tests)
-        import sys
-        is_testing = "pytest" in sys.modules or os.getenv("APP_ENV") == "test"
-        if not is_testing:
-            try:
-                ext_recs = self.external_provider.recommend(preferences, n)
-                if ext_recs:
-                    return ext_recs
-            except Exception as e:
-                logger.warning("External provider failed: %s - falling back to local catalog", e)
+        excluded = set(exclude_ids or [])
+        allowed = ~self._df["id"].isin(excluded).to_numpy()
 
-        if weights is None:
-            if liked_ids:
-                weights = {"content": 0.5, "mood": 0.25, "popularity": 0.05, "feedback": 0.20}
+        source_row = self._find_song(preferences.get("similar_to_song"))
+        if source_row is not None:
+            # The named song defines the style, so ignore guesses about its genre and artist
+            preferences = {**preferences, "genre": None, "artist": None}
+            allowed &= (self._base_title != self._base_title[source_row]).to_numpy()
+        filters = {k: v for k, v in (filters or {}).items() if v not in (None, "")}
+        if "energy" in filters or "valence" in filters:
+            # The point says exactly how it should feel, so ignore guesses made from the message
+            guesses = ("mood", "activity", "energy_level", "tempo")
+            preferences = {k: v for k, v in preferences.items() if k not in guesses}
+        preferences = {**preferences, **filters}
+
+        masks = self._masks(preferences)
+
+        def pick() -> list[dict[str, Any]]:
+            mask = np.logical_and.reduce([allowed, *masks.values()])
+            rows = np.flatnonzero(self._narrow_by_feel(mask, preferences, n))
+            if source_row is not None:
+                scores = self._similarity_to(source_row, rows)
+                if targets := _mood_targets(preferences):  # "like this one, but sadder"
+                    scores = 0.6 * scores + 0.4 * self._score_mood(rows, targets)
             else:
-                weights = {"content": 0.6, "mood": 0.3, "popularity": 0.1, "feedback": 0.0}
-        elif "feedback" not in weights:
-            weights["feedback"] = 0.0
+                scores = self._score(rows, preferences, liked_ids)
+            # A little randomness, so the same request doesn't always give the same songs
+            scores = scores + np.random.uniform(0.0, 0.05, size=len(rows))
+            per_artist = n if preferences.get("artist") else 2
+            chosen = self._select(rows, scores, n, per_artist)
+            return self._format(chosen, preferences, liked_ids, source_row)
 
-        df = self._df.copy()
+        results = pick()
 
-        # Step 1: Hard filters
-        df = self._apply_hard_filters(df, preferences)
-        if df.empty:
-            logger.warning("No songs after filtering — returning popular songs as fallback")
-            df = self._df.copy()
+        # Tests set APP_ENV=test to stay offline
+        if len(results) < n and use_external and os.getenv("APP_ENV") != "test":
+            known = {(_norm(r["title"]), _norm(r["artist"])) for r in results}
+            extra = self.external_provider.recommend(preferences, n, list(excluded)) or []
+            results += [s for s in extra if (_norm(s["title"]), _norm(s["artist"])) not in known]
 
-        # Step 2: Exclude disliked/already-seen
-        if exclude_ids:
-            df = df[~df["id"].isin(exclude_ids)]
+        exact = bool(results) and (source_row is not None or not preferences.get("similar_to_song"))
+        # Give up what no song has at all first, e.g. an unknown artist but not the language
+        for name in sorted(masks, key=lambda m: ((masks[m] & allowed).any(), RELAX_ORDER.index(m))):
+            if results:
+                break
+            logger.info("No songs match %s, dropping the %s filter", preferences, name)
+            del masks[name]
+            results = pick()
 
-        if df.empty:
-            return []
-
-        indices = df.index.tolist()
-
-        # Step 3: Compute scores
-        mood_scores = self._score_mood(df, preferences)
-        content_scores = self._score_content(indices, preferences)
-        popularity_scores = self._score_popularity(df)
-        feedback_scores = self._score_feedback(df, liked_ids)
-
-        # Step 4: Weighted combination
-        final_scores = (
-            weights["mood"] * mood_scores
-            + weights["content"] * content_scores
-            + weights["popularity"] * popularity_scores
-            + weights["feedback"] * feedback_scores
-        )
-
-        # Add random exploration jitter (up to 5% score variance)
-        # to ensure fresh, diverse recommendations on identical queries
-        final_scores += np.random.uniform(0.0, 0.05, size=len(final_scores))
-
-        df = df.copy()
-        df["_score"] = final_scores
-
-        # Step 5: Diversity — max 2 songs per artist in top results
-        df_sorted = df.sort_values("_score", ascending=False)
-        selected = self._apply_diversity(df_sorted, n=n)
-
-        return self._format_results(selected, preferences, liked_ids=liked_ids)
+        return [
+            {**song, "rank": rank, "exact_match": exact}
+            for rank, song in enumerate(results[:n], start=1)
+        ]
 
     def find_similar(
         self,
@@ -277,50 +358,27 @@ class RecommendationEngine:
         exclude_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Find songs most similar to a given song by ID."""
-        if song_id not in self._df["id"].values:
+        source_row = self._rows_by_id.get(song_id)
+        if source_row is None:
             logger.warning("Song ID %s not found in catalog", song_id)
             return []
 
-        idx = self._df[self._df["id"] == song_id].index[0]
-
-        # Compute cosine similarity of the target song's full feature vector
-        # against all other songs
-        target_num = self._num_features[idx].reshape(1, -1)
-        target_tfidf = self._tfidf_matrix[idx].reshape(1, -1)
-
-        num_sim = cosine_similarity(target_num, self._num_features)[0]
-        tfidf_sim = cosine_similarity(target_tfidf, self._tfidf_matrix)[0]
-        similarity = 0.5 * num_sim + 0.5 * tfidf_sim
-
-        df = self._df.copy()
-        df["_score"] = similarity
-        df = df[df["id"] != song_id]
-
-        if exclude_ids:
-            df = df[~df["id"].isin(exclude_ids)]
-
-        df_sorted = df.sort_values("_score", ascending=False)
-        selected = self._apply_diversity(df_sorted, n=n)
-
-        return self._format_results(selected, preferences={})
+        candidates = ~self._df["id"].isin([song_id, *(exclude_ids or [])]).to_numpy()
+        candidates &= (self._base_title != self._base_title[source_row]).to_numpy()
+        rows = np.flatnonzero(candidates)
+        chosen = self._select(rows, self._similarity_to(source_row, rows), n)
+        return self._format(chosen, {}, None, source_row)
 
     def get_popular(self, n: int = 5, genre: str | None = None) -> list[dict[str, Any]]:
-        """Return the most popular songs — used for cold-start (new sessions)."""
-        df = self._df.copy()
-        if genre:
-            genre_filtered = df[df["genre"].str.lower() == genre.lower()]
-            if not genre_filtered.empty:
-                df = genre_filtered
-        df = df.sort_values("popularity", ascending=False).head(n * 3)
-        selected = self._apply_diversity(df, n=n)
-        return self._format_results(selected, preferences={})
+        """Return the most popular songs, optionally of one genre."""
+        mask = self._genre_mask(genre) if genre else np.ones(len(self._df), bool)
+        rows = np.flatnonzero(mask if mask.any() else np.ones(len(self._df), bool))
+        return self._format(self._select(rows, self._popularity[rows], n), {})
 
     def get_song_by_id(self, song_id: str) -> dict[str, Any] | None:
         """Retrieve a single song by ID."""
-        row = self._df[self._df["id"] == song_id]
-        if row.empty:
-            return None
-        return row.iloc[0].to_dict()
+        row = self._rows_by_id.get(song_id)
+        return None if row is None else self._song(row)
 
     def search_songs(
         self,
@@ -337,240 +395,272 @@ class RecommendationEngine:
         """
         Search/filter the catalog. Returns (songs_list, total_count).
         """
-        df = self._df.copy()
-
+        df = self._df
+        mask = np.ones(len(df), bool)
         if query:
-            q = query.lower()
-            mask = (
-                df["title"].str.lower().str.contains(q, na=False)
-                | df["artist"].str.lower().str.contains(q, na=False)
-                | df["genre"].str.lower().str.contains(q, na=False)
-            )
-            df = df[mask]
-
+            text = query.strip().lower()
+            mask &= np.logical_or.reduce([
+                df[column].fillna("").str.lower().str.contains(text, regex=False).to_numpy()
+                for column in ("title", "artist", "genre")
+            ])
         if genre:
-            df = df[df["genre"].str.lower() == genre.lower()]
+            mask &= self._genre_mask(genre)
         if language:
-            df = df[df["language"].str.lower() == language.lower()]
+            mask &= (df["language"] == language.lower()).to_numpy()
         if min_energy is not None:
-            df = df[df["energy"] >= min_energy]
+            mask &= (df["energy"] >= min_energy).to_numpy()
         if max_energy is not None:
-            df = df[df["energy"] <= max_energy]
+            mask &= (df["energy"] <= max_energy).to_numpy()
         if min_year is not None:
-            df = df[df["year"] >= min_year]
+            mask &= (df["year"] >= min_year).to_numpy()
         if max_year is not None:
-            df = df[df["year"] <= max_year]
+            mask &= (df["year"] <= max_year).to_numpy()
 
-        total = len(df)
+        rows = np.flatnonzero(mask)
         start = (page - 1) * page_size
-        end = start + page_size
-        page_df = df.iloc[start:end]
-
-        return [row.to_dict() for _, row in page_df.iterrows()], total
+        return [self._song(row) for row in rows[start:start + page_size]], len(rows)
 
     # ------------------------------------------------------------------
-    # Scoring Methods
+    # Matching: which songs qualify
     # ------------------------------------------------------------------
 
-    def _score_mood(self, df: pd.DataFrame, preferences: dict) -> np.ndarray:
-        """Score songs by how well they match the stated mood."""
-        mood = (preferences.get("mood") or "").lower()
-        if not mood:
-            return np.ones(len(df))
+    def _masks(self, preferences: dict[str, Any]) -> dict[str, np.ndarray]:
+        """One mask per thing the user named. A song has to pass all of them."""
+        def pref(key: str) -> str:
+            value = str(preferences.get(key) or "").strip()
+            return "" if value.lower() in {"any", "all", "none"} else value
 
-        targets = MOOD_FEATURES.get(mood, {"energy": 0.5, "valence": 0.5, "tempo_norm": 0.5})
-
-        # Normalized tempo
-        tempo_norm = (df["tempo"] - df["tempo"].min()) / (
-            df["tempo"].max() - df["tempo"].min() + 1e-8
-        )
-
-        energy_score = 1.0 - np.abs(df["energy"].values - targets.get("energy", 0.5))
-        valence_score = 1.0 - np.abs(df["valence"].values - targets.get("valence", 0.5))
-        tempo_score = 1.0 - np.abs(tempo_norm.values - targets.get("tempo_norm", 0.5))
-
-        return (energy_score + valence_score + tempo_score) / 3.0
-
-    def _score_content(self, original_indices: list[int], preferences: dict) -> np.ndarray:
-        """Score songs by TF-IDF similarity to preference text."""
-        if self._tfidf is None:
-            return np.zeros(len(original_indices))
-
-        pref_text = " ".join(filter(None, [
-            preferences.get("genre") or "",
-            preferences.get("mood") or "",
-            preferences.get("artist") or "",
-            preferences.get("activity") or "",
-        ])).strip()
-
-        if not pref_text:
-            return np.zeros(len(original_indices))
-
-        pref_vec = self._tfidf.transform([pref_text]).toarray()
-        tfidf_subset = self._tfidf_matrix[original_indices]
-        similarities = cosine_similarity(pref_vec, tfidf_subset)[0]
-        return similarities
-
-    def _score_popularity(self, df: pd.DataFrame) -> np.ndarray:
-        """Log-normalize popularity scores."""
-        pop = df["popularity"].values.astype(float)
-        if pop.max() == 0:
-            return np.zeros(len(df))
-        return np.log1p(pop) / np.log1p(pop.max())
-
-    def _score_feedback(self, df: pd.DataFrame, liked_ids: list[str] | None) -> np.ndarray:
-        """Score songs based on their similarity to songs the user liked in this session."""
-        if not liked_ids:
-            return np.zeros(len(df))
-
-        # Find valid liked indices in the catalog
-        liked_indices = self._df[self._df["id"].isin(liked_ids)].index.tolist()
-        if not liked_indices:
-            return np.zeros(len(df))
-
-        # Build average feature vector of liked songs
-        liked_features = self._num_features[liked_indices]
-        profile_vector = np.mean(liked_features, axis=0).reshape(1, -1)
-
-        # Compute cosine similarity between the profile vector and candidate features
-        candidate_indices = df.index.tolist()
-        candidate_features = self._num_features[candidate_indices]
-        similarities = cosine_similarity(profile_vector, candidate_features)[0]
-        return similarities
-
-    # ------------------------------------------------------------------
-    # Filters
-    # ------------------------------------------------------------------
-
-    def _apply_hard_filters(
-        self, df: pd.DataFrame, preferences: dict
-    ) -> pd.DataFrame:
-        """Apply hard constraints — language, genre, year, energy/tempo ranges."""
-        language = (preferences.get("language") or "").lower()
-        genre = (preferences.get("genre") or "").lower()
-        energy_level = (preferences.get("energy_level") or "").lower()
-        tempo = (preferences.get("tempo") or "").lower()
-        era = preferences.get("era") or ""
-
+        masks: dict[str, np.ndarray] = {}
+        if artist := pref("artist"):
+            masks["artist"] = self._artist_mask(artist)
+        language = pref("language").lower()
+        language = LANGUAGE_ALIASES.get(language, language)
         if language:
-            lang_df = df[df["language"].str.lower() == language]
-            if not lang_df.empty:
-                df = lang_df
-            else:
-                logger.debug("No songs found for language=%s, removing filter", language)
+            masks["language"] = (self._df["language"] == language).to_numpy()
+        if region := pref("region").lower():
+            masks["region"] = self._is_indian if region == "india" else ~self._is_indian
+        if genre := pref("genre"):
+            masks["genre"] = self._genre_mask(genre)
+            if _norm(genre) == "pop":
+                for name in POP_IN_LANGUAGE.get(language, []):
+                    masks["genre"] |= self._genre_mask(name)
+        if years := _era_range(pref("era")):
+            masks["era"] = self._df["year"].between(*years).to_numpy()
+        return masks
 
-        if genre:
-            genre_df = df[df["genre"].str.lower().str.contains(genre, na=False)]
-            if not genre_df.empty:
-                df = genre_df
-            else:
-                logger.debug("No songs found for genre=%s, removing filter", genre)
+    def _artist_mask(self, artist: str) -> np.ndarray:
+        """Songs by an artist: the exact name if there is one, otherwise names containing it."""
+        for names in ([artist], re.split(r"\s*(?:,|&|\band\b)\s*", artist)):
+            wanted = {_norm(name) for name in names} - {""}
+            exact = np.array([not wanted.isdisjoint(a) for a in self._artists], dtype=bool)
+            if exact.any():
+                return exact
+        return self._artist_text.str.contains(_norm(artist), regex=False).to_numpy()
 
-        if energy_level and energy_level in ENERGY_LEVEL_MAP:
-            lo, hi = ENERGY_LEVEL_MAP[energy_level]
-            e_df = df[(df["energy"] >= lo) & (df["energy"] <= hi)]
-            if not e_df.empty:
-                df = e_df
+    def _genre_mask(self, genre: str) -> np.ndarray:
+        """Songs of a genre, by exact name first: "pop" should not match "k-pop"."""
+        wanted = genre.lower().strip()
+        names = set(GENRE_ALIASES.get(_norm(wanted), [])) or {wanted}
+        names |= {g for g in self._rows_by_genre if _norm(g) == _norm(wanted)}
 
-        if tempo and tempo in TEMPO_MAP:
-            lo, hi = TEMPO_MAP[tempo]
-            tempo_norm = (df["tempo"] - df["tempo"].min()) / (
-                df["tempo"].max() - df["tempo"].min() + 1e-8
-            )
-            t_df = df[(tempo_norm >= lo) & (tempo_norm <= hi)]
-            if not t_df.empty:
-                df = t_df
+        def mask_of(genres: set[str]) -> np.ndarray:
+            mask = np.zeros(len(self._df), bool)
+            for name in genres:
+                mask[self._rows_by_genre.get(name, [])] = True
+            return mask
 
-        if era:
-            decade = self._parse_decade(era)
-            if decade:
-                decade_df = df[
-                    (df["year"] >= decade) & (df["year"] < decade + 10)
-                ]
-                if not decade_df.empty:
-                    df = decade_df
+        mask = mask_of(names)
+        if mask.any():
+            return mask
+        # "indie rock" -> songs tagged both ways, "soft rock" -> rock
+        words = [w for w in re.split(r"[\s/,]+", wanted) if w in self._rows_by_genre]
+        return np.logical_and.reduce([mask_of({w}) for w in words]) if words else mask
 
-        return df
+    def _narrow_by_feel(
+        self, mask: np.ndarray, preferences: dict[str, Any], n: int
+    ) -> np.ndarray:
+        """Apply the requested sound, energy and tempo levels, unless too few songs are left."""
+        distance = self._distance_to_point(preferences)
+        if distance is not None:
+            for radius in POINT_RADII:
+                narrowed = mask & (distance <= radius)
+                if narrowed.sum() >= 4 * n:  # leaves room for well-known songs and variety
+                    mask = narrowed
+                    break
+        for key, levels in (("energy_level", ENERGY_LEVEL_MAP), ("tempo", TEMPO_MAP)):
+            bounds = levels.get(str(preferences.get(key) or "").lower())
+            if bounds:
+                column = "energy" if key == "energy_level" else "tempo"
+                narrowed = mask & self._df[column].between(*bounds).to_numpy()
+                if narrowed.sum() >= n:
+                    mask = narrowed
+        return mask
 
-    @staticmethod
-    def _parse_decade(era: str) -> int | None:
-        """Parse era string like '90s', '2000s', '80s' into start year."""
-        match = re.search(r"(\d{2,4})s?", era)
-        if not match:
+    def _distance_to_point(self, preferences: dict[str, Any]) -> np.ndarray | None:
+        """Distance of every song from the requested energy and valence, None if there are none."""
+        squares = [
+            (self._df[key].to_numpy() - preferences[key]) ** 2
+            for key in ("energy", "valence")
+            if preferences.get(key) is not None
+        ]
+        return np.sqrt(sum(squares)) if squares else None
+
+    def _find_song(self, name: Any) -> int | None:
+        """Find a song the user named, given as "title" or "title by artist"."""
+        if not name:
             return None
-        year = int(match.group(1))
-        if year < 100:
-            year = 1900 + year if year > 20 else 2000 + year
-        return year
+        title, _, artist = str(name).rpartition(" by ")
+        # The whole name first: "Stand by Me" is a title
+        for wanted_title, wanted_artist in ((str(name), ""), (title, artist)):
+            found = (self._title_text == _norm(wanted_title)) | (
+                self._base_title == _norm(wanted_title)
+            )
+            if wanted_artist:
+                found &= self._artist_text.str.contains(_norm(wanted_artist), regex=False)
+            rows = np.flatnonzero(found.to_numpy())
+            if len(rows) and _norm(wanted_title):
+                return int(rows[np.argmax(self._popularity[rows])])
+        return None
 
     # ------------------------------------------------------------------
-    # Diversity & Formatting
+    # Scoring: which of them fit best
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _apply_diversity(df: pd.DataFrame, n: int, max_per_artist: int = 2) -> pd.DataFrame:
-        """Select top-n songs with max `max_per_artist` songs per artist."""
-        selected = []
+    def _score(
+        self,
+        rows: np.ndarray,
+        preferences: dict[str, Any],
+        liked_ids: list[str] | None = None,
+    ) -> np.ndarray:
+        """Weighted average (0-1) of whichever scores apply to this request."""
+        parts = [(self._weights["popularity"], self._popularity[rows])]
+        if targets := _mood_targets(preferences):
+            parts.append((self._weights["mood"], self._score_mood(rows, targets)))
+        if any(preferences.get(key) for key in ("genre", "mood", "activity")):
+            parts.append((self._weights["content"], self._score_content(rows, preferences)))
+        total = sum(weight for weight, _ in parts)
+        scores = sum(weight * score for weight, score in parts) / (total or 1.0)
+        if liked_rows := self._liked_rows(liked_ids):
+            # Only among the best fits: otherwise one calm favourite turns party songs into calm ones
+            best = np.argsort(-scores, kind="stable")[:LIKED_SONGS_POOL]
+            profile = self._num_features[liked_rows].mean(axis=0)
+            bonus = np.zeros(len(rows))
+            bonus[best] = LIKED_SONGS_WEIGHT * self._feature_similarity(profile, rows[best])
+            scores = (scores + bonus) / (1.0 + LIKED_SONGS_WEIGHT)
+        return scores
+
+    def _score_mood(self, rows: np.ndarray, targets: dict[str, float]) -> np.ndarray:
+        """1.0 for songs exactly at the mood's energy, valence and tempo."""
+        energy, valence = self._num_features[rows, 0], self._num_features[rows, 1]
+        distance = (
+            np.abs(energy - targets["energy"])
+            + np.abs(valence - targets["valence"])
+            + np.abs(self._tempo_norm[rows] - targets["tempo_norm"])
+        )
+        return 1.0 - distance / 3.0
+
+    def _score_content(self, rows: np.ndarray, preferences: dict[str, Any]) -> np.ndarray:
+        """TF-IDF similarity between the request and each song's genre and mood tags."""
+        genre = _tag(str(preferences.get("genre") or "").strip())
+        words = [genre, *(str(preferences.get(k) or "") for k in ("mood", "activity"))]
+        text = " ".join(filter(None, words)).lower()
+        if self._tfidf is None or not text or not len(rows):
+            return np.zeros(len(rows))
+        return cosine_similarity(self._tfidf.transform([text]), self._tfidf_matrix[rows])[0]
+
+    def _feature_similarity(self, profile: np.ndarray, rows: np.ndarray) -> np.ndarray:
+        """How close songs sound: 1.0 for identical audio features, falling off quickly."""
+        return np.exp(-5.0 * np.abs(self._num_features[rows] - profile).mean(axis=1))
+
+    def _similarity_to(self, source_row: int, rows: np.ndarray) -> np.ndarray:
+        """Overall similarity to one song: sound first, then genre, language and popularity."""
+        if not len(rows):
+            return np.zeros(0)
+        language = self._df["language"].fillna("").to_numpy()
+        is_known = language[source_row] != ""
+        same_language = (language[rows] == language[source_row]).astype(float) * is_known
+        if self._tfidf is None:
+            tags = np.zeros(len(rows))
+        else:
+            tags = cosine_similarity(self._tfidf_matrix[source_row], self._tfidf_matrix[rows])[0]
+        sound = self._feature_similarity(self._num_features[source_row], rows)
+        return 0.4 * sound + 0.25 * tags + 0.2 * same_language + 0.15 * self._popularity[rows]
+
+    def _liked_rows(self, liked_ids: list[str] | None) -> list[int]:
+        return [self._rows_by_id[i] for i in liked_ids or [] if i in self._rows_by_id]
+
+    # ------------------------------------------------------------------
+    # Selection & Formatting
+    # ------------------------------------------------------------------
+
+    def _select(
+        self, rows: np.ndarray, scores: np.ndarray, n: int, max_per_artist: int = 2
+    ) -> list[tuple[int, float]]:
+        """Top-n (row, score) pairs with a limited number of songs per lead artist."""
+        selected: list[tuple[int, float]] = []
         artist_counts: dict[str, int] = {}
-
-        for _, row in df.iterrows():
-            artist = str(row["artist"]).lower()
-            count = artist_counts.get(artist, 0)
-            if count < max_per_artist:
-                selected.append(row)
-                artist_counts[artist] = count + 1
+        for i in np.argsort(-scores, kind="stable"):
+            row = int(rows[i])
+            artist = self._artists[row][0]
+            if artist_counts.get(artist, 0) >= max_per_artist:
+                continue
+            artist_counts[artist] = artist_counts.get(artist, 0) + 1
+            selected.append((row, float(scores[i])))
             if len(selected) >= n:
                 break
+        return selected
 
-        return pd.DataFrame(selected)
+    def _song(self, row: int) -> dict[str, Any]:
+        """One catalog row as plain Python values, with None for anything unknown."""
+        song = self._df.iloc[row]
 
-    def _format_results(
+        def text(column: str) -> str | None:
+            return None if pd.isna(song[column]) else str(song[column])
+
+        def number(column: str) -> float | None:
+            return None if pd.isna(song[column]) else float(song[column])
+
+        return {
+            "id": str(song["id"]),
+            "title": str(song["title"]),
+            "artist": str(song["artist"]),
+            "album": text("album"),
+            "genre": text("genre"),
+            "language": text("language"),
+            "year": None if pd.isna(song["year"]) else int(song["year"]),
+            "energy": number("energy"),
+            "valence": number("valence"),
+            "tempo": number("tempo"),
+            "danceability": number("danceability"),
+            "acousticness": number("acousticness"),
+            "mood_tags": [tag for tag in (text("mood_tags") or "").split(",") if tag],
+            "popularity": int(song["popularity"]),
+            "preview_url": text("preview_url"),
+            "cover_url": text("cover_url"),
+        }
+
+    def _format(
         self,
-        df: pd.DataFrame,
-        preferences: dict,
+        chosen: list[tuple[int, float]],
+        preferences: dict[str, Any],
         liked_ids: list[str] | None = None,
+        source_row: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Convert result DataFrame rows to dicts with reasons."""
+        """Add score, rank and simple factual reasons, which the AI layer may rewrite."""
+        liked_rows = self._liked_rows(liked_ids)
         results = []
-        for rank, (_, row) in enumerate(df.iterrows(), start=1):
-            reasons = _build_basic_reasons(row, preferences)
-
-            # Check if this song is highly similar to user's liked songs
-            if liked_ids and row.get("id"):
-                idx = self._df[self._df["id"] == row["id"]].index[0]
-                liked_indices = self._df[self._df["id"].isin(liked_ids)].index.tolist()
-                if liked_indices:
-                    liked_features = self._num_features[liked_indices]
-                    profile_vector = np.mean(liked_features, axis=0).reshape(1, -1)
-                    song_vector = self._num_features[idx].reshape(1, -1)
-                    sim = cosine_similarity(profile_vector, song_vector)[0][0]
-                    if sim > 0.85:
-                        reasons.insert(0, "Similar to songs you liked")
-
-            song_dict = {
-                "id": str(row.get("id", "")),
-                "title": str(row.get("title", "")),
-                "artist": str(row.get("artist", "")),
-                "album": str(row.get("album", "")) if row.get("album") else None,
-                "genre": str(row.get("genre", "")) if row.get("genre") else None,
-                "language": str(row.get("language", "english")),
-                "year": int(row.get("year", 0)) if row.get("year") else None,
-                "energy": float(row.get("energy", 0.5)),
-                "valence": float(row.get("valence", 0.5)),
-                "tempo": float(row.get("tempo", 120.0)),
-                "danceability": float(row.get("danceability", 0.5)),
-                "acousticness": float(row.get("acousticness", 0.5)),
-                "mood_tags": str(row.get("mood_tags", "")).split(",") if row.get("mood_tags") else [],
-                "popularity": int(row.get("popularity", 0)),
-                "preview_url": str(row.get("preview_url", "")) or None,
-                "cover_url": str(row.get("cover_url", "")) or None,
-                "score": float(row.get("_score", 0.0)),
-                "rank": rank,
-                # Reasons will be enriched by the AI layer
-                "reasons": reasons[:3],
-            }
-            results.append(song_dict)
-
+        for rank, (row, score) in enumerate(chosen, start=1):
+            song = self._song(row)
+            reasons = _build_basic_reasons(song, preferences)
+            if source_row is not None:
+                reasons.insert(0, f"Sounds similar to {self._df['title'][source_row]}")
+            if liked_rows:
+                profile = self._num_features[liked_rows].mean(axis=0)
+                if self._feature_similarity(profile, np.array([row]))[0] > 0.5:
+                    reasons.insert(0, "Similar to songs you liked")
+            results.append(
+                {**song, "score": min(score, 1.0), "rank": rank, "reasons": reasons[:3]}
+            )
         return results
 
 
@@ -579,31 +669,26 @@ class RecommendationEngine:
 # =============================================================================
 
 
-def _build_basic_reasons(row: Any, preferences: dict) -> list[str]:
-    """
-    Generate simple deterministic reasons before the LLM enriches them.
-    These are factual, feature-based reasons.
-    """
+def _build_basic_reasons(song: dict[str, Any], preferences: dict[str, Any]) -> list[str]:
+    """Reasons that are true for this song, based only on its catalog data."""
     reasons = []
+    for key in ("language", "genre"):
+        wanted = str(preferences.get(key) or "").lower()
+        if wanted and wanted in (song[key] or ""):
+            reasons.append(f"{wanted.capitalize()} {key}")
+    if _era_range(str(preferences.get("era") or "")) and song["year"]:
+        reasons.append(f"Released in {song['year']}")
 
-    mood = (preferences.get("mood") or "").lower()
-    if mood and mood in MOOD_FEATURES:
-        reasons.append(f"Matches {mood} mood")
-
-    if preferences.get("language"):
-        reasons.append(f"{str(preferences['language']).capitalize()} language")
-
-    if preferences.get("genre"):
-        reasons.append(f"{str(preferences['genre']).capitalize()} genre")
-
-    energy = float(row.get("energy", 0.5))
-    if energy < 0.35:
-        reasons.append("Low energy — calm and relaxing")
-    elif energy > 0.75:
+    energy, valence, acousticness = song["energy"], song["valence"], song["acousticness"]
+    if energy is not None and energy < 0.35:
+        reasons.append("Low energy, calm and relaxing")
+    elif energy is not None and energy > 0.75:
         reasons.append("High energy track")
-
-    acousticness = float(row.get("acousticness", 0.5))
-    if acousticness > 0.7:
+    if valence is not None and valence > 0.75:
+        reasons.append("Cheerful, positive sound")
+    elif valence is not None and valence < 0.25:
+        reasons.append("Sad, melancholic sound")
+    if acousticness is not None and acousticness > 0.7:
         reasons.append("Acoustic style")
 
-    return reasons[:3]  # Cap at 3 reasons
+    return reasons[:3] or ["Popular on Spotify"]

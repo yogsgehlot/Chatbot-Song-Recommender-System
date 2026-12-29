@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
 
 from sqlalchemy import (
     DateTime,
@@ -39,7 +38,7 @@ def _new_uuid() -> str:
 class Song(Base):
     """
     A song in the music catalog.
-    Features align with the Million Song Dataset / Spotify audio features.
+    Audio features are Spotify's. The id is the Spotify track id.
     """
 
     __tablename__ = "songs"
@@ -51,7 +50,7 @@ class Song(Base):
 
     # Taxonomy
     genre: Mapped[str | None] = mapped_column(String(100), index=True)
-    language: Mapped[str] = mapped_column(String(50), default="english", index=True)
+    language: Mapped[str | None] = mapped_column(String(50), index=True)
     year: Mapped[int | None] = mapped_column(Integer, index=True)
 
     # Audio features (0.0 → 1.0 normalized unless noted)
@@ -77,33 +76,22 @@ class Song(Base):
     )
 
     # Relationships
-    recommendations: Mapped[list["Recommendation"]] = relationship(
+    recommendations: Mapped[list[Recommendation]] = relationship(
         back_populates="song"
     )
-    feedback: Mapped[list["Feedback"]] = relationship(back_populates="song")
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "title": self.title,
-            "artist": self.artist,
-            "album": self.album,
-            "genre": self.genre,
-            "language": self.language,
-            "year": self.year,
-            "energy": self.energy,
-            "valence": self.valence,
-            "tempo": self.tempo,
-            "danceability": self.danceability,
-            "acousticness": self.acousticness,
-            "mood_tags": self.mood_tags or [],
-            "popularity": self.popularity,
-            "preview_url": self.preview_url,
-            "cover_url": self.cover_url,
-        }
+    feedback: Mapped[list[Feedback]] = relationship(back_populates="song")
 
     def __repr__(self) -> str:
         return f"<Song id={self.id!r} title={self.title!r} artist={self.artist!r}>"
+
+
+class CatalogVersion(Base):
+    """Which catalog file the songs table was filled from (a single row)."""
+
+    __tablename__ = "catalog_version"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    signature: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
 # =============================================================================
@@ -129,13 +117,13 @@ class Session(Base):
     accumulated_preferences: Mapped[dict | None] = mapped_column(JSON)
 
     # Relationships
-    messages: Mapped[list["ConversationMessage"]] = relationship(
+    messages: Mapped[list[ConversationMessage]] = relationship(
         back_populates="session", order_by="ConversationMessage.created_at"
     )
-    recommendations: Mapped[list["Recommendation"]] = relationship(
+    recommendations: Mapped[list[Recommendation]] = relationship(
         back_populates="session"
     )
-    feedback: Mapped[list["Feedback"]] = relationship(back_populates="session")
+    feedback: Mapped[list[Feedback]] = relationship(back_populates="session")
 
     def __repr__(self) -> str:
         return f"<Session id={self.id!r}>"
@@ -161,7 +149,7 @@ class ConversationMessage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
 
     # Relationship
-    session: Mapped["Session"] = relationship(back_populates="messages")
+    session: Mapped[Session] = relationship(back_populates="messages")
 
     def __repr__(self) -> str:
         return f"<Message role={self.role!r} session={self.session_id!r}>"
@@ -190,8 +178,8 @@ class Recommendation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
 
     # Relationships
-    session: Mapped["Session"] = relationship(back_populates="recommendations")
-    song: Mapped["Song"] = relationship(back_populates="recommendations")
+    session: Mapped[Session] = relationship(back_populates="recommendations")
+    song: Mapped[Song] = relationship(back_populates="recommendations")
 
     def __repr__(self) -> str:
         return f"<Recommendation rank={self.rank} song={self.song_id!r}>"
@@ -220,8 +208,8 @@ class Feedback(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
 
     # Relationships
-    session: Mapped["Session"] = relationship(back_populates="feedback")
-    song: Mapped["Song"] = relationship(back_populates="feedback")
+    session: Mapped[Session] = relationship(back_populates="feedback")
+    song: Mapped[Song] = relationship(back_populates="feedback")
 
     def __repr__(self) -> str:
         return f"<Feedback type={self.feedback_type!r} song={self.song_id!r}>"

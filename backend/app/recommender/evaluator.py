@@ -58,7 +58,8 @@ class RecommendationEvaluator:
         all_recommendations = []
 
         for profile in TEST_PROFILES:
-            recs = self.engine.recommend(profile, n=n)
+            # Offline metrics need catalog features, so keep external APIs out of it
+            recs = self.engine.recommend(profile, n=n, use_external=False)
             results_per_profile.append(recs)
             all_recommended_ids.update(r["id"] for r in recs)
             all_recommendations.append(recs)

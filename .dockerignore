@@ -1,0 +1,11 @@
+# Keep secrets, local data and bulky folders out of the image
+**/.env
+**/*.db
+**/__pycache__
+**/*.egg-info
+**/.pytest_cache
+.git
+.idea
+.venv
+docs
+legacy

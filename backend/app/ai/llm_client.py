@@ -20,6 +20,29 @@ from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
+# A chat turn makes three rounds of LLM calls and the frontend waits 45s, so a stuck
+# call has to give up early. Gemini rejects deadlines under 10 seconds.
+LLM_TIMEOUT_SECONDS = 10
+LLM_MAX_RETRIES = 2
+
+
+def _message_text(message: Any) -> str:
+    """
+    Return only the text of an LLM reply.
+
+    Newer models return `content` as a list of blocks (text, thinking, signatures)
+    rather than a plain string, and str() on that would show raw data to the user.
+    """
+    content = message.content
+    if isinstance(content, str):
+        return content.strip()
+    parts = [
+        block if isinstance(block, str) else block.get("text", "")
+        for block in content
+        if isinstance(block, str) or block.get("type") == "text"
+    ]
+    return "".join(parts).strip()
+
 
 # =============================================================================
 # Abstract Interface
@@ -44,15 +67,6 @@ class BaseLLMProvider(ABC):
         """
         ...
 
-    def build_system_message(self, content: str) -> dict[str, str]:
-        return {"role": "system", "content": content}
-
-    def build_user_message(self, content: str) -> dict[str, str]:
-        return {"role": "user", "content": content}
-
-    def build_assistant_message(self, content: str) -> dict[str, str]:
-        return {"role": "assistant", "content": content}
-
 
 # =============================================================================
 # Gemini Provider
@@ -62,7 +76,7 @@ class BaseLLMProvider(ABC):
 class GeminiProvider(BaseLLMProvider):
     """Google Gemini via langchain-google-genai."""
 
-    def __init__(self, api_key: str, model: str = "gemini-2.0-flash") -> None:
+    def __init__(self, api_key: str, model: str = "gemini-3.5-flash-lite") -> None:
         try:
             from langchain_google_genai import ChatGoogleGenerativeAI
         except ImportError as e:
@@ -75,6 +89,8 @@ class GeminiProvider(BaseLLMProvider):
             model=model,
             google_api_key=api_key,
             temperature=0.7,
+            timeout=LLM_TIMEOUT_SECONDS,
+            max_retries=LLM_MAX_RETRIES,
         )
         logger.info("Gemini provider initialized with model=%s", model)
 
@@ -92,8 +108,7 @@ class GeminiProvider(BaseLLMProvider):
             elif role == "assistant":
                 lc_messages.append(AIMessage(content=content))
 
-        response = self._llm.invoke(lc_messages)
-        return str(response.content)
+        return _message_text(self._llm.invoke(lc_messages))
 
     def structured_output(
         self, messages: list[dict[str, str]], schema: type[BaseModel]
@@ -135,7 +150,13 @@ class OpenAIProvider(BaseLLMProvider):
                 "Install it with: pip install langchain-openai"
             ) from e
 
-        self._llm = ChatOpenAI(model=model, api_key=api_key, temperature=0.7)
+        self._llm = ChatOpenAI(
+            model=model,
+            api_key=api_key,
+            temperature=0.7,
+            timeout=LLM_TIMEOUT_SECONDS,
+            max_retries=LLM_MAX_RETRIES,
+        )
         logger.info("OpenAI provider initialized with model=%s", model)
 
     def chat(self, messages: list[dict[str, str]], **kwargs: Any) -> str:
@@ -151,7 +172,7 @@ class OpenAIProvider(BaseLLMProvider):
             else:
                 lc_messages.append(AIMessage(content=content))
 
-        return str(self._llm.invoke(lc_messages).content)
+        return _message_text(self._llm.invoke(lc_messages))
 
     def structured_output(
         self, messages: list[dict[str, str]], schema: type[BaseModel]
@@ -183,7 +204,7 @@ class OpenAIProvider(BaseLLMProvider):
 class AnthropicProvider(BaseLLMProvider):
     """Anthropic Claude via langchain-anthropic."""
 
-    def __init__(self, api_key: str, model: str = "claude-3-5-haiku-20241022") -> None:
+    def __init__(self, api_key: str, model: str = "claude-haiku-5-5") -> None:
         try:
             from langchain_anthropic import ChatAnthropic
         except ImportError as e:
@@ -192,7 +213,13 @@ class AnthropicProvider(BaseLLMProvider):
                 "Install it with: pip install langchain-anthropic"
             ) from e
 
-        self._llm = ChatAnthropic(model=model, api_key=api_key, temperature=0.7)
+        # No temperature: current Claude models reject non-default sampling settings
+        self._llm = ChatAnthropic(
+            model=model,
+            api_key=api_key,
+            timeout=LLM_TIMEOUT_SECONDS,
+            max_retries=LLM_MAX_RETRIES,
+        )
         logger.info("Anthropic provider initialized with model=%s", model)
 
     def chat(self, messages: list[dict[str, str]], **kwargs: Any) -> str:
@@ -208,12 +235,12 @@ class AnthropicProvider(BaseLLMProvider):
             else:
                 lc_messages.append(AIMessage(content=content))
 
-        return str(self._llm.invoke(lc_messages).content)
+        return _message_text(self._llm.invoke(lc_messages))
 
     def structured_output(
         self, messages: list[dict[str, str]], schema: type[BaseModel]
     ) -> BaseModel:
-        structured_llm = self._llm.with_structured_output(schema)
+        structured_llm = self._llm.with_structured_output(schema, method="json_schema")
         from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
         lc_messages = []
@@ -242,11 +269,11 @@ class OllamaProvider(BaseLLMProvider):
 
     def __init__(self, base_url: str = "http://localhost:11434", model: str = "llama3.2") -> None:
         try:
-            from langchain_community.chat_models import ChatOllama
+            from langchain_ollama import ChatOllama
         except ImportError as e:
             raise ImportError(
-                "langchain-community is required for Ollama. "
-                "Install it with: pip install langchain-community"
+                "langchain-ollama is required for Ollama. "
+                "Install it with: pip install langchain-ollama"
             ) from e
 
         self._llm = ChatOllama(base_url=base_url, model=model, temperature=0.7)
@@ -265,7 +292,7 @@ class OllamaProvider(BaseLLMProvider):
             else:
                 lc_messages.append(AIMessage(content=content))
 
-        return str(self._llm.invoke(lc_messages).content)
+        return _message_text(self._llm.invoke(lc_messages))
 
     def structured_output(
         self, messages: list[dict[str, str]], schema: type[BaseModel]

@@ -7,6 +7,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.rate_limit import limit_chat_requests
 from app.db.session import get_db
 from app.dependencies import get_chat_service
 from app.models.schemas import ChatRequest, ChatResponse, ErrorResponse
@@ -19,8 +20,9 @@ router = APIRouter(prefix="/chat", tags=["Chat"])
 @router.post(
     "",
     response_model=ChatResponse,
+    dependencies=[Depends(limit_chat_requests)],
     responses={
-        400: {"model": ErrorResponse, "description": "Invalid request"},
+        429: {"model": ErrorResponse, "description": "Too many messages"},
         503: {"model": ErrorResponse, "description": "AI service unavailable"},
     },
     summary="Send a message to the AI music assistant",
@@ -51,14 +53,9 @@ async def chat(
             len(response.recommendations),
         )
         return response
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        )
     except Exception as e:
         logger.error("Unexpected error in chat endpoint: %s", e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="The AI service encountered an error. Please try again.",
-        )
+        ) from e

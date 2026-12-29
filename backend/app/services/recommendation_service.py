@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Any
 
 from app.models.schemas import (
     RecommendationItem,
@@ -53,7 +52,7 @@ class RecommendationService:
             page=page,
             page_size=page_size,
         )
-        songs = [self._to_song_response(s) for s in songs_raw]
+        songs = [SongResponse.model_validate(s) for s in songs_raw]
         return SongListResponse(
             songs=songs,
             total=total,
@@ -67,7 +66,7 @@ class RecommendationService:
         raw = self._engine.get_song_by_id(song_id)
         if raw is None:
             return None
-        return self._to_song_response(raw)
+        return SongResponse.model_validate(raw)
 
     def get_similar(
         self,
@@ -79,7 +78,7 @@ class RecommendationService:
         results = self._engine.find_similar(song_id, n=n, exclude_ids=exclude_ids)
         return [
             RecommendationItem(
-                song=self._to_song_response(r),
+                song=SongResponse.model_validate(r),
                 score=round(r.get("score", 0.0), 3),
                 reasons=r.get("reasons", ["Musically similar"]),
                 rank=r.get("rank", i + 1),
@@ -92,45 +91,10 @@ class RecommendationService:
         results = self._engine.get_popular(n=n, genre=genre)
         return [
             RecommendationItem(
-                song=self._to_song_response(r),
+                song=SongResponse.model_validate(r),
                 score=round(r.get("score", 0.0), 3),
-                reasons=["Popular in catalog", "Trending"],
+                reasons=["Popular on Spotify"],
                 rank=i + 1,
             )
             for i, r in enumerate(results)
         ]
-
-    @staticmethod
-    def _to_song_response(raw: dict[str, Any]) -> SongResponse:
-        """Convert a raw dict from the engine to a SongResponse schema."""
-        import pandas as pd
-
-        def clean(val: Any) -> str | None:
-            if val is None or (isinstance(val, float) and pd.isna(val)):
-                return None
-            s = str(val).strip()
-            return s if s else None
-
-        mood_tags = raw.get("mood_tags") or []
-        if isinstance(mood_tags, str):
-            mood_tags = [t.strip() for t in mood_tags.split(",") if t.strip()]
-
-        return SongResponse(
-            id=str(raw.get("id", "")),
-            title=str(raw.get("title", "")),
-            artist=str(raw.get("artist", "")),
-            album=clean(raw.get("album")),
-            genre=clean(raw.get("genre")),
-            language=str(raw.get("language", "english")),
-            year=int(raw["year"]) if raw.get("year") and not pd.isna(raw["year"]) else None,
-            energy=float(raw["energy"]) if raw.get("energy") is not None and not pd.isna(raw["energy"]) else None,
-            valence=float(raw["valence"]) if raw.get("valence") is not None and not pd.isna(raw["valence"]) else None,
-            tempo=float(raw["tempo"]) if raw.get("tempo") is not None and not pd.isna(raw["tempo"]) else None,
-            danceability=float(raw["danceability"]) if raw.get("danceability") is not None and not pd.isna(raw["danceability"]) else None,
-            acousticness=float(raw["acousticness"]) if raw.get("acousticness") is not None and not pd.isna(raw["acousticness"]) else None,
-            mood_tags=mood_tags,
-            popularity=int(raw.get("popularity", 0)) if not pd.isna(raw.get("popularity")) else 0,
-            preview_url=clean(raw.get("preview_url")),
-            cover_url=clean(raw.get("cover_url")),
-        )
-

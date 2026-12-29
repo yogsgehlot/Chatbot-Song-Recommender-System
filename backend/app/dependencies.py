@@ -7,7 +7,8 @@ Objects are initialized once at startup and reused across requests.
 from __future__ import annotations
 
 import logging
-from functools import lru_cache
+
+import pandas as pd
 
 from app.ai.llm_client import BaseLLMProvider, create_llm_provider
 from app.config import get_settings
@@ -24,9 +25,9 @@ _chat_service: ChatService | None = None
 _recommendation_service: RecommendationService | None = None
 
 
-def initialize_dependencies() -> None:
+def initialize_dependencies(songs: pd.DataFrame) -> None:
     """
-    Called once at application startup.
+    Called once at application startup, with the songs from the database.
     Initializes the LLM provider and recommendation engine.
     """
     global _llm_provider, _recommendation_engine, _chat_service, _recommendation_service
@@ -34,17 +35,15 @@ def initialize_dependencies() -> None:
     settings = get_settings()
 
     # Load recommendation engine
-    logger.info("Loading recommendation engine from: %s", settings.dataset_path)
-    try:
-        _recommendation_engine = RecommendationEngine.load(settings.dataset_path)
-        logger.info("Recommendation engine loaded: %d songs", _recommendation_engine.catalog_size)
-    except FileNotFoundError:
-        logger.error(
-            "Dataset not found at %s. "
-            "Run: python scripts/generate_sample_data.py",
-            settings.dataset_path,
-        )
-        raise
+    _recommendation_engine = RecommendationEngine(
+        songs,
+        weights={
+            "content": settings.content_weight,
+            "mood": settings.mood_weight,
+            "popularity": settings.popularity_weight,
+        },
+    )
+    logger.info("Recommendation engine loaded: %d songs", _recommendation_engine.catalog_size)
 
     # Initialize LLM provider
     logger.info("Initializing LLM provider: %s", settings.llm_provider)
@@ -73,13 +72,6 @@ def get_recommendation_service() -> RecommendationService:
     if _recommendation_service is None:
         raise RuntimeError("RecommendationService not initialized.")
     return _recommendation_service
-
-
-def get_llm_provider() -> BaseLLMProvider:
-    """FastAPI dependency for the LLM provider."""
-    if _llm_provider is None:
-        raise RuntimeError("LLM provider not initialized.")
-    return _llm_provider
 
 
 def get_engine() -> RecommendationEngine:
