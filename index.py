@@ -2,14 +2,17 @@
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parent / "backend"
 sys.path.insert(0, str(BACKEND))
 
-# On Vercel only /tmp is writable
-os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:////tmp/music_recommender.db")
-os.environ.setdefault("DATASET_PATH", str(BACKEND / "data" / "songs.csv"))
+# Always set here, even if Vercel has these variables: the values in backend/.env only work on your
+# own computer. On Vercel only the temporary folder is writable.
+DATABASE = Path(tempfile.gettempdir()) / "music_recommender.db"
+os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{DATABASE.as_posix()}"
+os.environ["DATASET_PATH"] = str(BACKEND / "data" / "songs.csv")
 
 from app.main import app
 
