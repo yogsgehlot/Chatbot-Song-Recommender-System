@@ -5,6 +5,7 @@ from __future__ import annotations
 import textwrap
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -195,7 +196,9 @@ class TestNamedPreferences:
         for field in ("album", "genre", "language", "year", "energy", "cover_url"):
             assert song[field] is None
 
-    def test_configured_weights_change_the_ranking(self) -> None:
+    def test_configured_weights_change_the_ranking(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Without the small random nudge, which may swap songs that fit almost equally well
+        monkeypatch.setattr("numpy.random.uniform", lambda low, high, size: np.zeros(size))
         by_id = self.SONGS.assign(popularity=[0, 0, 0, 0, 0, 0, 100, 0, 0])
         for weights, first in (
             ({"content": 0.0, "mood": 1.0, "popularity": 0.0}, "bold"),
