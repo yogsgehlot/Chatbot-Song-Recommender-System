@@ -8,6 +8,7 @@ Usage:
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -15,6 +16,9 @@ import numpy as np
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
+
+# Score the local catalogue only: live Spotify/iTunes tracks are not in it.
+os.environ["APP_ENV"] = "test"
 
 from app.recommender.engine import RecommendationEngine
 from app.recommender.evaluator import RecommendationEvaluator
