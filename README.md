@@ -176,12 +176,28 @@ All settings are in `backend/.env`. Restart the app after a change.
 
 ### Start with Docker instead
 
-If you use Docker, you don't need Python. Download the app, create `backend/.env` with your key as
-described above, then run this in the main folder:
+With [Docker](https://www.docker.com/products/docker-desktop/) you don't need Python. Docker must be
+running. Download the app and create the settings file. On Mac or Linux, write
+`cp backend/.env.example backend/.env` as the last line:
+
+```powershell
+git clone https://github.com/yogsgehlot/Chatbot-Song-Recommender-System
+cd Chatbot-Song-Recommender-System
+copy backend\.env.example backend\.env
+```
+
+Put your key into `backend/.env` as in [step 3](#3-add-your-key), then start the app:
 
 ```bash
 docker compose up --build
 ```
+
+The first start downloads what it needs, which takes a few minutes. Wait until you see
+`Application startup complete`, then open **http://localhost:8000**.
+
+- **Stop:** press `Ctrl + C`. Your chats and likes are kept.
+- **Start again:** run `docker compose up`.
+- **Remove it, including your chats:** run `docker compose down --volumes --rmi local`.
 
 ---
 
