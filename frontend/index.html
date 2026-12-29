@@ -3,17 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-  <title>MusicMind</title>
-  <meta name="description" content="Say what you want to hear or pick a mood, and get real songs with the reason for each one." />
+  <title>SongMitra: AI music chatbot</title>
+  <meta name="description" content="SongMitra is an AI music chatbot. Say what you want to hear or pick a mood, and get real songs with the reason for each one." />
   <meta name="theme-color" content="#ffffff" />
-  <meta property="og:title" content="MusicMind" />
-  <meta property="og:description" content="Say what you want to hear or pick a mood, and get real songs with the reason for each one." />
+  <meta property="og:title" content="SongMitra: AI music chatbot" />
+  <meta property="og:description" content="SongMitra is an AI music chatbot. Say what you want to hear or pick a mood, and get real songs with the reason for each one." />
   <meta property="og:type" content="website" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ffd84d'/%3E%3Cpath d='M5 16c2.5-9 5-9 7.300 0s4.800 9 7.300 0 4.900-9 7.400 0' fill='none' stroke='%2317151d' stroke-width='3.200' stroke-linecap='round'/%3E%3C/svg%3E" />
   <script>
     // Before the first paint, so the page never flashes in the wrong theme
     try {
-      const saved = localStorage.getItem('musicmind-theme');
+      const saved = localStorage.getItem('songmitra-theme');
       if (saved === 'light' || saved === 'dark') document.documentElement.dataset.theme = saved;
     } catch { /* storage blocked: follow the system */ }
   </script>
@@ -28,7 +28,7 @@
     <header class="top">
       <h1 class="logo">
         <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7"/><path d="M5 16c2.500-9 5-9 7.300 0s4.800 9 7.300 0 4.900-9 7.400 0"/></svg>
-        MusicMind
+        SongMitra
       </h1>
       <p class="status" id="status" data-state="connecting"><span id="statusLabel">Connecting</span></p>
       <button type="button" class="quiet" id="newChatBtn">New chat</button>

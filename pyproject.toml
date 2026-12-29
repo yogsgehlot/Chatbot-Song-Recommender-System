@@ -1,6 +1,6 @@
 # Only for Vercel. Local installs and Docker use backend/pyproject.toml
 [project]
-name = "musicmind-vercel"
+name = "songmitra-vercel"
 version = "1.0.0"
 requires-python = ">=3.13,<3.14"
 dependencies = [

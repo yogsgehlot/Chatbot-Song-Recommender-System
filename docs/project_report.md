@@ -1,4 +1,4 @@
-# MusicMind: A Conversational AI Music Recommendation System
+# SongMitra: A Conversational AI Music Recommendation System
 
 ## A Project Report submitted in partial fulfillment of the requirements for the degree of
 **Bachelor of Technology in Computer Science & Engineering**
@@ -19,7 +19,7 @@
 
 ## 📄 Candidate's Declaration
 
-I hereby declare that the work presented in this project report entitled **"MusicMind: A Conversational AI Music Recommendation System"** is an authentic record of my own research and development work carried out under the supervision of **Dr. Amit Sharma**. 
+I hereby declare that the work presented in this project report entitled **"SongMitra: A Conversational AI Music Recommendation System"** is an authentic record of my own research and development work carried out under the supervision of **Dr. Amit Sharma**. 
 
 To the best of my knowledge, this project contains no material previously published or written by another person, nor does it violate any copyright or academic integrity guidelines.
 
@@ -33,7 +33,7 @@ To the best of my knowledge, this project contains no material previously publis
 
 ## 🎓 Certificate
 
-This is to certify that the project report entitled **"MusicMind: A Conversational AI Music Recommendation System"** submitted by **Yogs Gehlot** (Roll No: **22BCS10153**) is a record of bonafide work carried out under my guidance and supervision. 
+This is to certify that the project report entitled **"SongMitra: A Conversational AI Music Recommendation System"** submitted by **Yogs Gehlot** (Roll No: **22BCS10153**) is a record of bonafide work carried out under my guidance and supervision. 
 
 In my opinion, the work has reached the standards fulfilling the requirements for the award of the degree of Bachelor of Technology.
 
@@ -49,7 +49,7 @@ Department of Computer Science & Engineering
 
 ## 📝 Abstract
 
-This project introduces **MusicMind**, a conversational AI-driven music recommendation system that translates natural language queries into personalized song selections. Traditional recommendation systems rely on structured, explicit feedback (e.g., searches, check-boxes) or static collaborative filtering. Conversely, MusicMind utilizes a stateful **LangGraph workflow** to parse unstructured user input (e.g., mood, activity, era) into structured preferences. These preferences are fed into an offline, content-based recommendation engine employing **TF-IDF textual analysis** and **cosine similarity** of acoustic features (energy, valence, tempo).
+This project introduces **SongMitra**, a conversational AI-driven music recommendation system that translates natural language queries into personalized song selections. Traditional recommendation systems rely on structured, explicit feedback (e.g., searches, check-boxes) or static collaborative filtering. Conversely, SongMitra utilizes a stateful **LangGraph workflow** to parse unstructured user input (e.g., mood, activity, era) into structured preferences. These preferences are fed into an offline, content-based recommendation engine employing **TF-IDF textual analysis** and **cosine similarity** of acoustic features (energy, valence, tempo).
 
 The system addresses the cold-start problem via popularity fallbacks, incorporates artist-diversity constraints, and features a responsive, dark-mode glassmorphic interface built using vanilla HTML/CSS/JS. Evaluation of the recommendation engine across test profiles shows a high personalization index (98.97%) and catalog coverage (34.80%), demonstrating that the engine suggests diverse, highly-tailored music without relying on repetitive results.
 
@@ -88,7 +88,7 @@ The system addresses the cold-start problem via popularity fallbacks, incorporat
 ## 1. Introduction
 
 ### 1.1 Project Overview
-The primary goal of **MusicMind** is to bridge the gap between human natural language expression and mathematical music representations. MusicMind leverages Modern Large Language Models (LLMs) to perform intent classification and structured preference extraction, feeding classical content-based filtering algorithms. The final product is a stateful chatbot assistant that not only recommends songs but explains why each match was chosen, adapting its recommendations continuously through direct user feedback (likes/dislikes).
+The primary goal of **SongMitra** is to bridge the gap between human natural language expression and mathematical music representations. SongMitra leverages Modern Large Language Models (LLMs) to perform intent classification and structured preference extraction, feeding classical content-based filtering algorithms. The final product is a stateful chatbot assistant that not only recommends songs but explains why each match was chosen, adapting its recommendations continuously through direct user feedback (likes/dislikes).
 
 ### 1.2 Problem Statement
 Traditional music search utilities require precise keyword matching (e.g. typing the exact artist or title) or static tags. If a user inputs "something chill for reading on a rainy afternoon", classic keyword systems yield minimal or no matches. Furthermore, the legacy version of this project used ChatterBot (which is deprecated and has major dependency resolution failures under modern Python versions) and ran desktop commands (e.g. using the python `webbrowser` library to open local tabs), making it unsuitable as a client-server web application.

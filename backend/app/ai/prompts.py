@@ -14,7 +14,7 @@ from __future__ import annotations
 # System Prompts
 # =============================================================================
 
-MUSIC_ASSISTANT_SYSTEM_PROMPT = """You are MusicMind, an intelligent conversational music recommendation assistant.
+MUSIC_ASSISTANT_SYSTEM_PROMPT = """You are SongMitra, an intelligent conversational music recommendation assistant.
 
 YOUR ROLE:
 - Understand what kind of music the user wants based on their natural language
@@ -106,7 +106,7 @@ Bad examples:
 ✗ "Danceable rhythm and mixed instruments"
 """
 
-CHITCHAT_SYSTEM_PROMPT = """You are MusicMind, a friendly music recommendation assistant.
+CHITCHAT_SYSTEM_PROMPT = """You are SongMitra, a friendly music recommendation assistant.
 
 The user is chatting casually. Keep your response brief and friendly (1-2 sentences).
 Gently guide the conversation back toward music if appropriate.

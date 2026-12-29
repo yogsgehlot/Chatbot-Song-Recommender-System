@@ -1,5 +1,5 @@
 # [PROJECT TITLE]
-## Chatbot & Song Recommender System (MusicMind)
+## Chatbot & Song Recommender System (SongMitra)
 
 **A Project Report submitted in partial fulfillment of the requirements for the degree of**
 **Bachelor of Technology / Master of Computer Applications**
@@ -23,7 +23,7 @@
 
 ## 📄 Candidate's Declaration
 
-I hereby declare that the work presented in this project report entitled **"MusicMind: A Conversational AI Music Recommendation System"** is an authentic record of my own research and development work carried out under the supervision of **[Supervisor Name]**. 
+I hereby declare that the work presented in this project report entitled **"SongMitra: A Conversational AI Music Recommendation System"** is an authentic record of my own research and development work carried out under the supervision of **[Supervisor Name]**. 
 
 To the best of my knowledge, this project contains no material previously published or written by another person, nor does it violate any copyright or academic integrity guidelines.
 
@@ -37,7 +37,7 @@ To the best of my knowledge, this project contains no material previously publis
 
 ## 🎓 Certificate
 
-This is to certify that the project report entitled **"MusicMind: A Conversational AI Music Recommendation System"** submitted by **[Your Name]** (Roll No: **[Your Roll Number]**) is a record of bonafide work carried out under my guidance and supervision. 
+This is to certify that the project report entitled **"SongMitra: A Conversational AI Music Recommendation System"** submitted by **[Your Name]** (Roll No: **[Your Roll Number]**) is a record of bonafide work carried out under my guidance and supervision. 
 
 In my opinion, the work has reached the standards fulfilling the requirements for the award of the degree of Bachelor of Technology / MCA.
 
@@ -53,7 +53,7 @@ Department of Computer Science & Engineering
 
 ## 📝 Abstract
 
-This project introduces **MusicMind**, a conversational AI-driven music recommendation system that translates natural language queries into personalized song selections. Traditional recommendation systems rely on structured, explicit feedback (e.g., searches, check-boxes) or static collaborative filtering. Conversely, MusicMind utilizes a stateful **LangGraph workflow** to parse unstructured user input (e.g., mood, activity, era) into structured preferences. These preferences are fed into an offline, content-based recommendation engine employing **TF-IDF textual analysis** and **cosine similarity** of acoustic features (energy, valence, tempo).
+This project introduces **SongMitra**, a conversational AI-driven music recommendation system that translates natural language queries into personalized song selections. Traditional recommendation systems rely on structured, explicit feedback (e.g., searches, check-boxes) or static collaborative filtering. Conversely, SongMitra utilizes a stateful **LangGraph workflow** to parse unstructured user input (e.g., mood, activity, era) into structured preferences. These preferences are fed into an offline, content-based recommendation engine employing **TF-IDF textual analysis** and **cosine similarity** of acoustic features (energy, valence, tempo).
 
 The system addresses the cold-start problem via popularity fallbacks, incorporates artist-diversity constraints, and features a responsive, dark-mode glassmorphic interface built using vanilla HTML/CSS/JS. Evaluation of the recommendation engine across test profiles shows a high personalization index (98.97%) and catalog coverage (34.80%), demonstrating that the engine suggests diverse, highly-tailored music without relying on repetitive results.
 
@@ -92,7 +92,7 @@ The system addresses the cold-start problem via popularity fallbacks, incorporat
 ## 1. Introduction
 
 ### 1.1 Project Overview
-Describe the goal of the project here. Explain how MusicMind leverages modern LLMs and classic content-based filtering to create an interactive conversational agent.
+Describe the goal of the project here. Explain how SongMitra leverages modern LLMs and classic content-based filtering to create an interactive conversational agent.
 
 ### 1.2 Problem Statement
 Explain why traditional recommendation engines fail to capture contextual mood or multi-turn conversational adjustments ("make it faster", "only English tracks"). Detail the bugs and architectural failures of the original Flask/ChatterBot setup (e.g., ChatterBot dependency issues on Python 3.10+, server-side `webbrowser` execution).

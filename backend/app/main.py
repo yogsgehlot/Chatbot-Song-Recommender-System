@@ -83,7 +83,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 app = FastAPI(
-    title="MusicMind — Conversational AI Music Recommender",
+    title="SongMitra — Conversational AI Music Recommender",
     description=(
         "An AI-powered music recommendation system that understands natural language. "
         "Tell it your mood, activity, or preference and get personalized song recommendations."

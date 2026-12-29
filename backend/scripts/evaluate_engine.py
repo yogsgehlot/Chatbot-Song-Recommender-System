@@ -38,7 +38,7 @@ def main() -> None:
     metrics = evaluator.run_evaluation(n=5)
 
     print("\n" + "="*50)
-    print("MusicMind Recommendation Engine Evaluation Report")
+    print("SongMitra Recommendation Engine Evaluation Report")
     print("="*50)
     print(f"Catalog Size:      {metrics['catalog_size']} songs")
     print(f"Test Profiles:     {metrics['test_profiles_count']} unique personas")

@@ -1,10 +1,10 @@
-/* MusicMind: conversation, moods, filters and songs. */
+/* SongMitra: conversation, moods, filters and songs. */
 
 'use strict';
 
 const API = window.location.origin;   // the backend serves this page
-const STORAGE_KEY = 'musicmind-chat';
-const THEME_KEY = 'musicmind-theme';
+const STORAGE_KEY = 'songmitra-chat';
+const THEME_KEY = 'songmitra-theme';
 const INDIAN_LANGUAGES = ['hindi', 'punjabi', 'tamil', 'telugu', 'malayalam'];
 
 const $ = id => document.getElementById(id);
@@ -247,7 +247,7 @@ async function sendFeedback(element, rec, type) {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
   } catch (error) {
-    console.error('[MusicMind] Feedback was not saved:', error);
+    console.error('[SongMitra] Feedback was not saved:', error);
     showFeedback(element, rec, previous);
   }
 }

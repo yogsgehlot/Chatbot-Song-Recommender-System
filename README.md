@@ -1,12 +1,12 @@
-# MusicMind
+# SongMitra
 
 **Tell it what you want to hear, and it finds real songs for you.**
 
-MusicMind is a music chatbot that runs on your own computer. You write something like
+SongMitra is a music chatbot that runs on your own computer. You write something like
 "calm Hindi songs for a rainy evening". It picks songs from a collection of 56,000+ real Spotify
 tracks, tells you why each one fits, and lets you play them right on the page.
 
-![MusicMind showing calm Hindi songs with a reason for each one](docs/images/songs.jpg)
+![SongMitra showing calm Hindi songs with a reason for each one](docs/images/songs.jpg)
 
 **On this page:** [What you can do](#what-you-can-do) ·
 [Install and start](#install-and-start) ·
