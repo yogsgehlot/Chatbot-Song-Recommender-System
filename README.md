@@ -2,7 +2,11 @@
 
 **Tell it what you want to hear, and it finds real songs for you.**
 
-SongMitra is a music chatbot that runs on your own computer. You write something like
+### ▶ [Try it live: songmitra.vercel.app](https://songmitra.vercel.app)
+
+The first visit can take about 15 seconds while the songs load.
+
+SongMitra is a music chatbot. Use it online or run it on your own computer. You write something like
 "calm Hindi songs for a rainy evening". It picks songs from a collection of 56,000+ real Spotify
 tracks, tells you why each one fits, and lets you play them right on the page.
 
@@ -131,8 +135,9 @@ To stop the app, press `Ctrl + C` in the terminal. Next time you only need step 
    how popular it is. Your likes decide between songs that fit about equally well.
 5. **The AI explains the choice.** You get 5 songs, each with short reasons.
 
-Your messages are sent to the AI service you chose. The app itself keeps your chats and likes only
-in a database file on your computer.
+Your messages are sent to the AI service you chose. If you run the app yourself, it keeps your chats
+and likes only in a database file on your computer. The live site stores them on its server, but only
+for a short time, so it can forget an older chat.
 
 ### Where the songs come from
 
