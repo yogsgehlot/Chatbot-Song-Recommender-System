@@ -1,0 +1,26 @@
+# Only for Vercel. Local installs and Docker use backend/pyproject.toml
+[project]
+name = "musicmind-vercel"
+version = "1.0.0"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi==0.141.1",
+    "pydantic==2.13.4",
+    "pydantic-settings==2.15.0",
+    "sqlalchemy[asyncio]==2.0.52",
+    "aiosqlite==0.22.1",
+    "python-dotenv==1.2.2",
+    "httpx==0.28.1",
+    "requests==2.34.2",
+    "langchain-core==1.5.4",
+    "langchain-google-genai==4.3.3",
+    "langgraph==1.2.14",
+    "langgraph-sdk==0.4.17",
+    "langsmith==0.18.3",
+    "pandas==3.0.5",
+    "numpy==2.5.2",
+    "scikit-learn==1.9.0",
+]
+
+[tool.vercel]
+entrypoint = "index:app"
